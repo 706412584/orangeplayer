@@ -329,18 +329,6 @@ public class OrangeStandardVideoController extends FrameLayout {
     public void hide() {
         android.util.Log.d("OrangeStandard", "hide() called, mIsLocked=" + mIsLocked + ", mIsShowing=" + mIsShowing);
         
-        // 检查是否有组件正在拖动进度条，如果是则不隐藏
-        for (IControlComponent component : mControlComponents) {
-            if (component instanceof com.orange.playerlibrary.component.VodControlView) {
-                com.orange.playerlibrary.component.VodControlView vodView = 
-                    (com.orange.playerlibrary.component.VodControlView) component;
-                if (vodView.isDragging()) {
-                    android.util.Log.d("OrangeStandard", "hide() - VodControlView is dragging, skip hide");
-                    return;
-                }
-            }
-        }
-        
         if (mIsShowing) {
             mIsShowing = false;
             startHideAnimation();
@@ -357,16 +345,11 @@ public class OrangeStandardVideoController extends FrameLayout {
     }
     
     /**
-     * 锁定状态下的可见性变化（只影响 VodControlView 的锁定按钮）
+     * 锁定状态下的可见性变化。
      */
     protected void onLockVisibilityChanged(boolean isVisible) {
-        android.util.Log.d("OrangeStandard", "onLockVisibilityChanged: isVisible=" + isVisible + ", components=" + mControlComponents.size());
         for (IControlComponent component : mControlComponents) {
-            if (component instanceof com.orange.playerlibrary.component.VodControlView) {
-                com.orange.playerlibrary.component.VodControlView vodView = 
-                    (com.orange.playerlibrary.component.VodControlView) component;
-                vodView.onLockVisibilityChanged(isVisible);
-            }
+            component.onVisibilityChanged(isVisible, null);
         }
     }
 

@@ -1077,12 +1077,12 @@ public class VideoPlayerManager {
             debug("setPlayNextVisibility: 播放器未初始化");
             return false;
         }
-        com.orange.playerlibrary.component.VodControlView v = mVideoView.getVodControlView();
-        if (v == null) {
+        com.orange.player.compose.CitrusPlayer ui = mVideoView.getComposeUi();
+        if (ui == null) {
             debug("setPlayNextVisibility: 当前非点播模式或无控制栏");
             return false;
         }
-        v.setPlayNextButtonVisible(visible);
+        ui.setPlayNextVisible(visible);
         return true;
     }
 

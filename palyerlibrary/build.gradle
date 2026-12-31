@@ -1,5 +1,7 @@
 plugins {
     id 'com.android.library'
+    id 'org.jetbrains.kotlin.android' version '2.2.21'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.21'
 }
 
 import org.gradle.api.artifacts.ProjectDependency
@@ -9,7 +11,7 @@ android {
     compileSdk 36
 
     defaultConfig {
-        minSdk 14  // Android 4.0 ICS - 兼容 app-legacy 模块
+        minSdk 23  // UI 2.0 内置 Compose；旧版 API 14–22 保留在 release/1.x-legacy 分支
         targetSdk 36
 
         consumerProguardFiles "consumer-rules.pro"
@@ -35,12 +37,25 @@ android {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
     }
+    buildFeatures {
+        compose true
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11
+    }
 }
 
 dependencies {
     // AndroidX 基础库 - 使用兼容 API 14 的版本
     api 'androidx.appcompat:appcompat:1.3.1'  // 改为 api，让使用者也能访问
-    api 'androidx.recyclerview:recyclerview:1.2.1'  // RecyclerView（API 14+）
+    api 'androidx.recyclerview:recyclerview:1.2.1'  // RecyclerView
+
+    // UI 2.0（橘瓣 Compose）直接随核心模块提供
+    implementation platform('androidx.compose:compose-bom:2025.10.01')
+    implementation 'androidx.compose.foundation:foundation'
     
     // Glide 图片加载库（用于缩略图加载）- 兼容 API 14
     implementation 'com.github.bumptech.glide:glide:4.12.0'

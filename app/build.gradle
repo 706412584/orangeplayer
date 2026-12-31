@@ -153,7 +153,7 @@ dependencies {
     implementation 'androidx.activity:activity:1.11.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.2.1'
     
-    // 自定义播放器模块
+    // 自定义播放器模块（UI 2.0 已并入核心）
     implementation project(':palyerlibrary')
     implementation project(':orange-player-session')
     

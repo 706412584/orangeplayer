@@ -74,8 +74,7 @@ project(':gsyVideoPlayer-ex_so').projectDir = new File(rootDir, 'GSYVideoPlayer-
 
 rootProject.name = "OrangePlayer"
 include ':app'
-include ':app-legacy'  // Android 4.4 compatible version
-include ':app-tv'      // Android TV version
+// 旧版 Android 4.4 / 旧 UI / TV 旧控制层保留在 release/1.x-legacy 分支
 include ':orange-player-session' // Shared foreground MediaSession adapter
 include ':palyerlibrary'
 include ':orange-downloader'  // Download module

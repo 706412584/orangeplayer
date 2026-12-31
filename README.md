@@ -36,10 +36,12 @@
 
 ## 快速开始
 
+> 手机端 UI 2.0（橘瓣 Compose）已并入核心 `:palyerlibrary` 并由 `OrangevideoView` 默认装配，核心最低 API 23；旧版 API 14–22、旧点播控件和 TV 旧控制层保存在 `release/1.x-legacy` 分支。迁移说明见 [UI 2.0 迁移指南与注意事项](docs/COMPOSE_UI_V2_MIGRATION.md)。
+
 ### 系统要求
 
-- **Android 4.0+ (API 14+)** - 从 v1.1.0+ 开始支持 Android 4.0 及以上版本
-- **Android 5.0+ (API 21+)** - 推荐使用，支持所有功能（包括 ExoPlayer 和 AI 功能）
+- **Android 6.0+ (API 23+)** - 当前 2.0 分支要求（内置 Compose UI）
+- **Android 4.0+ (API 14+)** - 仅旧版 `release/1.x-legacy` 分支保留
 - **Android 8.0+ (API 26+)** - MPV 内核（orangeplayer-mpv + libmpv）要求
 
 

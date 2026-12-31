@@ -103,13 +103,8 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
 
     private com.orange.playerlibrary.interfaces.ControlWrapper mControlWrapper;
     private OrangeVideoController mOrangeController;
+    private com.orange.player.compose.CitrusPlayer mComposeUi;
 
-    private com.orange.playerlibrary.component.PrepareView mPrepareView;
-    private com.orange.playerlibrary.component.TitleView mTitleView;
-    private com.orange.playerlibrary.component.VodControlView mVodControlView;
-    private com.orange.playerlibrary.component.LiveControlView mLiveControlView;
-    private com.orange.playerlibrary.component.CompleteView mCompleteView;
-    private com.orange.playerlibrary.component.ErrorView mErrorView;
     private boolean mUseOrangeComponents = true;
 
     private List<OnStateChangeListener> mStateChangeListeners;
@@ -173,6 +168,30 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
 
     public OrangevideoView(Context context, boolean fullFlag) {
         super(context, fullFlag);
+    }
+
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        android.view.ViewGroup.LayoutParams lp = getLayoutParams();
+        if (lp != null && lp.height == android.view.ViewGroup.LayoutParams.WRAP_CONTENT && !isFullScreen()) {
+            int width = MeasureSpec.getSize(widthMeasureSpec);
+            int nineSixteenths = width * 9 / 16;
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(
+                    resolveSize(nineSixteenths, heightMeasureSpec), MeasureSpec.EXACTLY));
+        } else {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        }
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldW, int oldH) {
+        super.onSizeChanged(w, h, oldW, oldH);
+        if (mComposeUi != null) mComposeUi.onHostSizeChanged();
+    }
+
+    @Override
+    public void setViewShowState(View view, int visibility) {
+        super.setViewShowState(view, view == mLoadingProgressBar && mComposeUi != null ? View.INVISIBLE : visibility);
     }
 
     @Override
@@ -385,15 +404,6 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
                     mVideoScaleManager.applyVideoScale();
                 }
 
-                // 补显示标题。调用方可能在视图附加到窗口之前就设置了标题
-                // （iApp 的 loading 事件在布局刚加载时执行 setVideoSource），
-                // 而 updateTitleViewDisplay 要求 TitleView 的 windowToken 非 null，
-                // 否则静默跳过——表现为「第一集播放时不显示标题」（后续集数
-                // 经 playEpisode 设置时视图已附加，所以正常）。此处视图必然已附加。
-                if (mOrangeController != null) {
-                    mOrangeController.reapplyTitleIfNeeded();
-                }
-
                 if (mFullscreenHelper != null && mFullscreenHelper.getPendingSeekPosition() > 0) {
                     final long pendingPosition = mFullscreenHelper.getPendingSeekPosition();
                     final boolean pendingResume = mFullscreenHelper.isPendingResume();
@@ -516,9 +526,6 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
                         release();
                         setOrangePlayState(PlayerConstants.STATE_PREPARING);
                         setStateAndUi(CURRENT_STATE_PREPAREING);
-                        if (mPrepareView != null) {
-                            mPrepareView.setVisibility(View.VISIBLE);
-                        }
 
                         saveVideoUrl(mAdState.getOriginalUrl());
                         if (mOrangeController != null && mOrangeController.getVideoEventManager() != null) {
@@ -1038,14 +1045,6 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
 
     private void initOrangeComponents() {
         Context context = getContext();
-        android.widget.RelativeLayout.LayoutParams matchParentParams = new android.widget.RelativeLayout.LayoutParams(
-                android.widget.RelativeLayout.LayoutParams.MATCH_PARENT,
-                android.widget.RelativeLayout.LayoutParams.MATCH_PARENT);
-
-        // 调试日志：记录组件初始化
-        android.util.Log.d(TAG, "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-        android.util.Log.d(TAG, "initOrangeComponents: 开始初始化组件");
-        android.util.Log.d(TAG, "  VideoView 实例: @" + Integer.toHexString(this.hashCode()));
 
         mControlWrapper = createControlWrapper();
 
@@ -1053,83 +1052,21 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
         if (mOrangeController == null) {
             mOrangeController = new OrangeVideoController(context);
             mOrangeController.setVideoView(this);
-            android.util.Log.d(TAG, "  创建新控制器: @" + Integer.toHexString(mOrangeController.hashCode()));
-        } else {
-            android.util.Log.d(TAG, "  复用已有控制器: @" + Integer.toHexString(mOrangeController.hashCode()));
         }
 
-        mPrepareView = new com.orange.playerlibrary.component.PrepareView(context);
-        mPrepareView.attach(mControlWrapper);
-        mPrepareView.setClickStart();
-        addView(mPrepareView, matchParentParams);
-        android.util.Log.d(TAG, "  PrepareView: @" + Integer.toHexString(mPrepareView.hashCode()));
-
-        mCompleteView = new com.orange.playerlibrary.component.CompleteView(context);
-        mCompleteView.attach(mControlWrapper);
-        addView(mCompleteView, matchParentParams);
-        android.util.Log.d(TAG, "  CompleteView: @" + Integer.toHexString(mCompleteView.hashCode()));
-
-        mErrorView = new com.orange.playerlibrary.component.ErrorView(context);
-        mErrorView.attach(mControlWrapper);
-        addView(mErrorView, matchParentParams);
-        android.util.Log.d(TAG, "  ErrorView: @" + Integer.toHexString(mErrorView.hashCode()));
-
-        mTitleView = new com.orange.playerlibrary.component.TitleView(context);
-        mTitleView.attach(mControlWrapper);
-        addView(mTitleView, matchParentParams);
-        android.util.Log.d(TAG, "  TitleView: @" + Integer.toHexString(mTitleView.hashCode()));
-
-        mVodControlView = new com.orange.playerlibrary.component.VodControlView(context);
-        if (mOrangeController != null) {
-            mVodControlView.setOrangeVideoController(mOrangeController);
+        if (mComposeUi == null) {
+            mComposeUi = new com.orange.player.compose.CitrusPlayer(this);
         }
-        mVodControlView.attach(mControlWrapper);
-        addView(mVodControlView, matchParentParams);
-        android.util.Log.d(TAG, "  VodControlView: @" + Integer.toHexString(mVodControlView.hashCode()));
 
-        // 初始化嗅探组件。initSniffingView 此前只在 setVideoController() 里调用，
-        // 而 2b57fd5 起宿主改为复用本处自动创建的 controller、不再走 setVideoController，
-        // 导致 SniffingView 从不创建——嗅探无面板、结果不显示、画面全黑。
-        // 放在各组件（含 mTitleView）之后、addView 顺序保证嗅探面板盖在最上层。
+        // 初始化嗅探组件。复用播放器自带 controller 时也需绑定，不能只靠 setVideoController。
         initSniffingView(mOrangeController);
-
-        android.util.Log.d(TAG, "initOrangeComponents: 组件初始化完成");
-        android.util.Log.d(TAG, "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-
-        // 使用 post 延迟状态通知，确保所有组件都已附加到窗口
-        // 这样可以避免在 setUp() 后立即调用 startPlayLogic() 时出现的问题
-        post(new Runnable() {
-            @Override
-            public void run() {
-                setOrangePlayState(PlayerConstants.STATE_IDLE);
-            }
-        });
-
-        ensureEventBinding();
+        // 延迟通知，确保所有组件都已附加到窗口。
+        post(() -> setOrangePlayState(PlayerConstants.STATE_IDLE));
     }
 
     public void debugLog(String msg) {
         if (mDebugLogCallback != null) {
             mDebugLogCallback.onLog(msg);
-        }
-    }
-
-    private void ensureEventBinding() {
-        if (mOrangeController == null) {
-            return;
-        }
-
-        VideoEventManager eventManager = mOrangeController.getVideoEventManager();
-        if (eventManager == null) {
-            return;
-        }
-
-        if (mVodControlView != null) {
-            eventManager.bindControllerComponents(mVodControlView);
-        }
-
-        if (mTitleView != null) {
-            eventManager.bindTitleView(mTitleView);
         }
     }
 
@@ -1344,28 +1281,13 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
         return mUseOrangeComponents;
     }
 
-    public com.orange.playerlibrary.component.PrepareView getPrepareView() {
-        return mPrepareView;
+    /** UI 2.0 控制层；由 OrangevideoView 默认装配。 */
+    public com.orange.player.compose.CitrusPlayer getComposeUi() {
+        return mComposeUi;
     }
 
-    public com.orange.playerlibrary.component.TitleView getTitleView() {
-        return mTitleView;
-    }
-
-    public com.orange.playerlibrary.component.VodControlView getVodControlView() {
-        return mVodControlView;
-    }
-
-    public com.orange.playerlibrary.component.LiveControlView getLiveControlView() {
-        return mLiveControlView;
-    }
-
-    public com.orange.playerlibrary.component.CompleteView getCompleteView() {
-        return mCompleteView;
-    }
-
-    public com.orange.playerlibrary.component.ErrorView getErrorView() {
-        return mErrorView;
+    public void setComposeUi(com.orange.player.compose.CitrusPlayer composeUi) {
+        this.mComposeUi = composeUi;
     }
 
     public com.orange.playerlibrary.interfaces.ControlWrapper getControlWrapper() {
@@ -1380,16 +1302,11 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
      */
     private void saveVideoUrl(String url) {
         this.mVideoUrl = url;
-        // 设置视频URL给VodControlView用于预览功能
-        com.orange.playerlibrary.component.VodControlView.setVideoUrl(url);
     }
 
-    /**
-     * 更新标题到 TitleView
-     */
     private void updateTitleView(String title) {
-        if (mTitleView != null && title != null && !title.isEmpty()) {
-            mTitleView.setTitle(title);
+        if (mOrangeController != null && title != null && !title.isEmpty()) {
+            mOrangeController.setVideoTitle(title);
         }
     }
 
@@ -1445,9 +1362,6 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
             // 设置加载中状态
             setOrangePlayState(PlayerConstants.STATE_PREPARING);
             setStateAndUi(CURRENT_STATE_PREPAREING);
-            if (mPrepareView != null) {
-                mPrepareView.setVisibility(View.VISIBLE);
-            }
             hideAllWidget();
             return true;
         }
@@ -1631,9 +1545,6 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
         // 设置 M3U8 去广告状态，触发加载动画显示（类似嗅探模式）
         // 注意：不要调用 setStateAndUi() 和 release()，否则会覆盖我们的状态
         setOrangePlayState(STATE_M3U8_AD_REMOVAL);
-        if (mPrepareView != null) {
-            mPrepareView.setVisibility(View.GONE);
-        }
         setStateAndUi(CURRENT_STATE_PREPAREING);
 
         mM3U8AdManager.processVideoUrl(url, new M3U8AdManager.Callback() {
@@ -1855,10 +1766,10 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
     }
 
     public void setUrl(String url, Map<String, String> headers) {
-        this.mVideoHeaders = headers != null ? new HashMap<>(headers) : null;
-
-        if (headers != null) {
-
+        // setUrl 是显式选源；即使是本地文件或回环地址，也不能沿用上一集的源。
+        // 内核重载和代理改写走 setUp，仍由 rememberSourceUrl 保留原始地址。
+        mAdState.setSourceUrl(url);
+        if (headers != null && !headers.isEmpty()) {
             setUp(url, true, null, headers, "");
         } else {
             setUp(url, true, "");
@@ -2543,6 +2454,7 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
         if (mFullscreenHelper != null) {
             mFullscreenHelper.onConfigurationChanged();
         }
+        if (mComposeUi != null) mComposeUi.onHostSizeChanged();
     }
 
     /**
@@ -3323,9 +3235,6 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
         for (OnStateChangeListener listener : snapshotStateListeners()) {
             listener.onPlayStateChanged(playState);
         }
-        if (mUseOrangeComponents) {
-            notifyComponentsPlayStateChanged(playState);
-        }
         // 通知控制器更新加载动画和网速显示
         if (mOrangeController != null) {
             mOrangeController.onPlayStateChanged(playState);
@@ -3336,101 +3245,22 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
         for (OnStateChangeListener listener : snapshotStateListeners()) {
             listener.onPlayerStateChanged(playerState);
         }
-        if (mUseOrangeComponents) {
-            notifyComponentsPlayerStateChanged(playerState);
-        }
         // 通知控制器更新状态
         if (mOrangeController != null) {
             mOrangeController.onPlayerStateChanged(playerState);
         }
     }
 
-    private void notifyComponentsPlayStateChanged(int playState) {
-        if (mPrepareView != null) {
-            mPrepareView.onPlayStateChanged(playState);
-        }
-        if (mCompleteView != null)
-            mCompleteView.onPlayStateChanged(playState);
-        if (mErrorView != null)
-            mErrorView.onPlayStateChanged(playState);
-        if (mTitleView != null)
-            mTitleView.onPlayStateChanged(playState);
-        if (mVodControlView != null)
-            mVodControlView.onPlayStateChanged(playState);
-        if (mLiveControlView != null)
-            mLiveControlView.onPlayStateChanged(playState);
-    }
-
-    private void notifyComponentsPlayerStateChanged(int playerState) {
-        if (mPrepareView != null)
-            mPrepareView.onPlayerStateChanged(playerState);
-        if (mCompleteView != null)
-            mCompleteView.onPlayerStateChanged(playerState);
-        if (mErrorView != null)
-            mErrorView.onPlayerStateChanged(playerState);
-        if (mTitleView != null)
-            mTitleView.onPlayerStateChanged(playerState);
-        if (mVodControlView != null)
-            mVodControlView.onPlayerStateChanged(playerState);
-        if (mLiveControlView != null)
-            mLiveControlView.onPlayerStateChanged(playerState);
-    }
-
     public void updateComponentsProgress(int duration, int position) {
-        if (mVodControlView == null && mLiveControlView == null) {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            post(() -> updateComponentsProgress(duration, position));
             return;
         }
-
-        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
-            final int finalDuration = duration;
-            final int finalPosition = position;
-            post(new Runnable() {
-                @Override
-                public void run() {
-                    updateComponentsProgressInternal(finalDuration, finalPosition);
-                }
-            });
-        } else {
-            updateComponentsProgressInternal(duration, position);
-        }
-    }
-
-    private void updateComponentsProgressInternal(int duration, int position) {
-        // 调试日志：追踪进度更新和组件实例
-        if (position % 5000 < 100) { // 每5秒打印一次，避免日志过多
-            android.util.Log.d(TAG, "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-            android.util.Log.d(TAG, "updateComponentsProgress: 更新进度");
-            android.util.Log.d(TAG, "  VideoView: @" + Integer.toHexString(this.hashCode()));
-            android.util.Log.d(TAG, "  Duration: " + duration + "ms, Position: " + position + "ms");
-            android.util.Log.d(TAG, "  Controller: "
-                    + (mOrangeController != null ? "@" + Integer.toHexString(mOrangeController.hashCode()) : "null"));
-            android.util.Log.d(TAG, "  VodControlView: "
-                    + (mVodControlView != null ? "@" + Integer.toHexString(mVodControlView.hashCode()) : "null"));
-            android.util.Log.d(TAG, "  LiveControlView: "
-                    + (mLiveControlView != null ? "@" + Integer.toHexString(mLiveControlView.hashCode()) : "null"));
-            android.util.Log.d(TAG, "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-        }
-
-        // 通过控制器分发进度更新给所有控制组件（包括弹幕）
+        if (mComposeUi != null) mComposeUi.progress(duration, position);
         if (mOrangeController != null) {
             try {
                 mOrangeController.setProgress(duration, position);
-            } catch (Exception e) {
-            }
-        }
-
-        // 保留直接调用以兼容旧代码
-        if (mVodControlView != null) {
-            try {
-                mVodControlView.setProgress(duration, position);
-            } catch (Exception e) {
-            }
-        }
-
-        if (mLiveControlView != null) {
-            try {
-                mLiveControlView.setProgress(duration, position);
-            } catch (Exception e) {
+            } catch (Exception ignored) {
             }
         }
     }
@@ -3499,18 +3329,8 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
             // 设置 ControlWrapper，让控制器可以访问播放器
             controller.setControlWrapper(controller);
 
-            if (mTitleView != null) {
-                mTitleView.setController(controller);
-            }
-
-            if (mVodControlView != null) {
-                mVodControlView.setOrangeVideoController(controller);
-            }
-
             // 初始化嗅探组件
             initSniffingView(controller);
-
-            ensureEventBinding();
         }
     }
 
@@ -4089,8 +3909,6 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
         return !isFullScreen() && !isTinyScreen();
     }
 
-    private com.orange.playerlibrary.component.GestureView mGestureView;
-
     @Override
     protected void touchSurfaceMove(float deltaX, float deltaY, float y) {
         // 判断是否全屏
@@ -4207,68 +4025,33 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
 
     @Override
     protected void showBrightnessDialog(float percent) {
-        ensureGestureView();
-        if (mGestureView != null) {
-            mGestureView.onStartSlide();
-            mGestureView.onBrightnessChange((int) (percent * 100));
-        }
+        if (mComposeUi != null) mComposeUi.showBrightnessHint(percent);
     }
 
     @Override
     protected void showVolumeDialog(float deltaY, int volumePercent) {
-        ensureGestureView();
-        if (mGestureView != null) {
-            mGestureView.onStartSlide();
-            mGestureView.onVolumeChange(volumePercent);
-        }
+        if (mComposeUi != null) mComposeUi.showVolumeHint(volumePercent);
     }
 
     @Override
     protected void showProgressDialog(float deltaX, String seekTime, long seekTimePosition, String totalTime,
             long totalTimeDuration) {
-        ensureGestureView();
-        if (mGestureView != null) {
-            mGestureView.onStartSlide();
-            mGestureView.onPositionChange((int) seekTimePosition, (int) getCurrentPosition(), (int) getDuration());
-        }
+        if (mComposeUi != null) mComposeUi.showSeekHint(seekTimePosition, totalTimeDuration);
     }
 
     @Override
     protected void dismissBrightnessDialog() {
-        if (mGestureView != null) {
-            mGestureView.onStopSlide();
-        }
+        if (mComposeUi != null) mComposeUi.clearGestureHint();
     }
 
     @Override
     protected void dismissVolumeDialog() {
-        if (mGestureView != null) {
-            mGestureView.onStopSlide();
-        }
+        if (mComposeUi != null) mComposeUi.clearGestureHint();
     }
 
     @Override
     protected void dismissProgressDialog() {
-        if (mGestureView != null) {
-            mGestureView.onStopSlide();
-        }
-    }
-
-    private void ensureGestureView() {
-        if (mGestureView == null) {
-            mGestureView = new com.orange.playerlibrary.component.GestureView(getContext());
-            android.widget.RelativeLayout.LayoutParams lp = new android.widget.RelativeLayout.LayoutParams(
-                    android.widget.RelativeLayout.LayoutParams.MATCH_PARENT,
-                    android.widget.RelativeLayout.LayoutParams.MATCH_PARENT);
-            addView(mGestureView, lp);
-        }
-        // 确保 GestureView 在最上层
-        mGestureView.bringToFront();
-    }
-
-    public com.orange.playerlibrary.component.GestureView getGestureView() {
-        ensureGestureView();
-        return mGestureView;
+        if (mComposeUi != null) mComposeUi.clearGestureHint();
     }
 
     public void setThisPlayState(int state) {
@@ -4356,9 +4139,7 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
 
     @Override
     protected void showWifiDialog() {
-        if (mPrepareView != null) {
-            setOrangePlayState(8);
-        }
+        setOrangePlayState(8);
     }
 
     /**
@@ -4692,85 +4473,30 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
     }
 
     public void showController() {
-        // 检查控制器可见性是否被禁用
         if (!isControllerVisibilityEnabled()) {
-            android.util.Log.d("OrangevideoView", "showController - controller visibility disabled, skip show");
             return;
         }
-
-        // 检查锁定状态
-        boolean isLocked = mOrangeController != null && mOrangeController.isLocked();
-        if (mVodControlView != null) {
-            if (isLocked) {
-                // 锁定状态下只显示锁定按钮
-                mVodControlView.onLockVisibilityChanged(true);
-            } else {
-                mVodControlView.setVisibility(android.view.View.VISIBLE);
-            }
-        }
-        // 锁定状态下不显示标题栏
-        if (mTitleView != null && !isLocked
-                && (mIfCurrentIsFullscreen || mCurrentPlayerState == PlayerConstants.PLAYER_FULL_SCREEN)) {
-            mTitleView.setVisibility(android.view.View.VISIBLE);
-        }
+        if (mComposeUi != null) mComposeUi.setControlsVisible(true);
         startAutoHideTimer();
-
-        // 同步 Controller 的显示状态
         if (mOrangeController != null) {
             mOrangeController.setShowing(true);
         }
     }
 
     public void hideController() {
-        // 检查是否正在拖动进度条，如果是则不隐藏
-        if (mVodControlView != null && mVodControlView.isDragging()) {
-            android.util.Log.d("OrangevideoView", "hideController() - VodControlView is dragging, skip hide");
+        if (mComposeUi != null && mComposeUi.isScrubbing()) {
             return;
         }
-
-        // 检查锁定状态
-        boolean isLocked = mOrangeController != null && mOrangeController.isLocked();
-        if (mVodControlView != null) {
-            if (isLocked) {
-                // 锁定状态下只隐藏锁定按钮
-                mVodControlView.onLockVisibilityChanged(false);
-            } else {
-                mVodControlView.setVisibility(android.view.View.GONE);
-            }
-        }
-        if (mTitleView != null) {
-            mTitleView.setVisibility(android.view.View.GONE);
-        }
+        if (mComposeUi != null) mComposeUi.setControlsVisible(false);
         cancelAutoHideTimer();
-
-        // 同步 Controller 的显示状态
         if (mOrangeController != null) {
             mOrangeController.setShowing(false);
         }
     }
 
-    /**
-     * 锁定状态变化时调用，通知其他组件（不包括 VodControlView，它自己处理）
-     * 
-     * @param locked 是否锁定
-     */
     public void onLockStateChanged(boolean locked) {
-        // 更新 OrangeController 的锁定状态
         if (mOrangeController != null) {
             mOrangeController.setLockedInternal(locked);
-        }
-
-        // 只更新 TitleView，VodControlView 自己处理自己的 UI
-        if (locked) {
-            // 锁定时隐藏标题栏
-            if (mTitleView != null) {
-                mTitleView.setVisibility(android.view.View.GONE);
-            }
-        } else {
-            // 解锁时显示标题栏（如果在全屏模式）
-            if (mTitleView != null && isIfCurrentIsFullscreen()) {
-                mTitleView.setVisibility(android.view.View.VISIBLE);
-            }
         }
     }
 
@@ -4805,12 +4531,7 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
     }
 
     public boolean isControllerShowing() {
-        // 锁定状态下，检查锁定按钮是否可见
-        boolean isLocked = mOrangeController != null && mOrangeController.isLocked();
-        if (isLocked && mVodControlView != null) {
-            return mVodControlView.isLockButtonVisible();
-        }
-        return mVodControlView != null && mVodControlView.getVisibility() == android.view.View.VISIBLE;
+        return mComposeUi != null && mComposeUi.controlsVisible();
     }
 
     private Runnable getAutoHideRunnable() {
@@ -4918,21 +4639,8 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
      * @param speed       当前速度
      * @param isLongPress true=长按加速中，false=恢复正常
      */
-    private void showLongPressSpeedHint(float speed, boolean isLongPress) {
-        ensureGestureView();
-        if (mGestureView != null) {
-            mGestureView.onStartSlide();
-            mGestureView.showSpeedHint(speed, isLongPress);
-            // 延迟隐藏
-            mGestureView.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    if (mGestureView != null) {
-                        mGestureView.onStopSlide();
-                    }
-                }
-            }, isLongPress ? 800 : 500);
-        }
+    protected void showLongPressSpeedHint(float speed, boolean isLongPress) {
+        if (mComposeUi != null) mComposeUi.showSpeedHint(speed, isLongPress);
     }
 
     @Override
@@ -4951,19 +4659,6 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
             android.util.Log.d(TAG, "startPlayLogic: skipped due to pending torrent load");
             return;
         }
-        // 检查 PrepareView 是否已附加到窗口
-        // 使用兼容方法支持 API 16+
-        if (mPrepareView != null && !isViewAttachedToWindow(mPrepareView)) {
-            // 延迟到下一帧，等待组件附加到窗口
-            post(new Runnable() {
-                @Override
-                public void run() {
-                    startPlayLogic();
-                }
-            });
-            return;
-        }
-
         String targetUrl = mOriginUrl != null ? mOriginUrl : mVideoUrl;
         Map<String, String> headers = null;
         if (mMapHeadData != null && !mMapHeadData.isEmpty()) {
@@ -5399,9 +5094,6 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
                 release();
                 setOrangePlayState(PlayerConstants.STATE_PREPARING);
                 setStateAndUi(CURRENT_STATE_PREPAREING);
-                if (mPrepareView != null) {
-                    mPrepareView.setVisibility(View.VISIBLE);
-                }
                 startPlayLogic();
             });
         }));
@@ -5494,12 +5186,18 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
                 mIsLoadingThumbnail = false;
                 if (bitmap != null && mOrangeController != null) {
                     mOrangeController.setThumbnail(bitmap);
+                    onThumbnailReady(videoUrl, bitmap);
                 } else if (mDefaultThumbnail != null && mOrangeController != null) {
                     // 首帧获取失败，使用默认缩略图
                     mOrangeController.setThumbnail(mDefaultThumbnail);
                 }
             }
         }.execute();
+    }
+
+    /** 自绘控制层复用播放器已经提取的首帧。 */
+    protected void onThumbnailReady(String videoUrl, android.graphics.Bitmap bitmap) {
+        if (mComposeUi != null) mComposeUi.setFrame(videoUrl, bitmap);
     }
 
     /**
@@ -5570,31 +5268,8 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
                             }
                         });
 
-                        // 更新标题
-                        if (getTitleView() != null) {
-                            getTitleView().setTitle(title);
-                        }
                     }
                 });
-
-        // 绑定 TitleView 的嗅探按钮
-        if (mTitleView != null) {
-            mTitleView.setOnSniffingClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (sniffingView != null) {
-                        if (sniffingView.isShowing()) {
-                            sniffingView.hide();
-                        } else {
-                            sniffingView.show();
-                        }
-                    }
-                }
-            });
-
-            // 初始化时更新嗅探按钮状态
-            mTitleView.updateSniffingButton(sniffingView.getResultCount() > 0);
-        }
     }
 
     // ===== M3U8去广告TS白名单API =====

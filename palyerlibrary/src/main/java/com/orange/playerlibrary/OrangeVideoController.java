@@ -185,38 +185,14 @@ public class OrangeVideoController extends OrangeStandardVideoController impleme
      * @param isLive 是否直播模式
      */
     public void addDefaultControlComponent(String title, boolean isLive) {
-        // 清除现有组件
-        removeAllControlComponent();
-        
-        // 设置标题
+        // 2.0 控制层由 OrangevideoView 默认装配；这里保留幂等兼容入口。
         mVideoTitle = title;
-        
-        // 创建 VodControlView
-        com.orange.playerlibrary.component.VodControlView vodControlView = 
-                new com.orange.playerlibrary.component.VodControlView(getContext());
-        vodControlView.setOrangeVideoController(this);
-        addControlComponent(vodControlView);
-        // 如果 VideoEventManager 已初始化，绑定控制器组件
-        if (mVideoEventManager != null) {
-            mVideoEventManager.bindControllerComponents(vodControlView);
-            
-            // 绑定 TitleView（如果存在）
-            if (mVideoView != null) {
-                com.orange.playerlibrary.component.TitleView titleView = mVideoView.getTitleView();
-                if (titleView != null) {
-                    mVideoEventManager.bindTitleView(titleView);
-                }
-            }
-            
-            debug("VideoEventManager bound to VodControlView");
-        } else {
+        if (mVideoView != null && mVideoView.getComposeUi() != null) {
+            mVideoView.getComposeUi().requestRefresh();
         }
-        
-        // 自动初始化弹幕功能（如果弹幕库可用）
         if (mDanmakuController == null) {
             initDanmaku();
         }
-        
         debug("addDefaultControlComponent: title=" + title + ", isLive=" + isLive);
     }
 
@@ -610,15 +586,14 @@ public class OrangeVideoController extends OrangeStandardVideoController impleme
      */
     public void setVideoTitle(String title) {
         mVideoTitle = title;
-        // 换了标题就重新判定写入状态：写入失败时留给 onPrepared 补显示
-        mTitleApplied = false;
-        // 更新 TitleView 显示
-        updateTitleViewDisplay(title);
+        if (mVideoView != null && mVideoView.getComposeUi() != null) {
+            mVideoView.getComposeUi().requestRefresh();
+        }
     }
 
     /**
      * 获取视频标题
-     * 
+     *
      * @return 标题
      */
     public String getVideoTitle() {
@@ -626,89 +601,10 @@ public class OrangeVideoController extends OrangeStandardVideoController impleme
     }
 
     /**
-     * 设置标题（兼容原 API，现在直接设置标题）
-     * 
-     * @param title 标题
+     * 设置标题（兼容原 API）
      */
     public void setTitle(String title) {
-        mVideoTitle = title;
-        mTitleApplied = false;
-        // 更新 TitleView 显示
-        updateTitleViewDisplay(mVideoTitle);
-    }
-    
-    /**
-     * 更新 TitleView 显示
-     * 遍历父容器找到正确的 TitleView 实例（避免全屏模式下的多实例问题）
-     */
-    private void updateTitleViewDisplay(String title) {
-        if (title == null || title.isEmpty()) {
-            return;
-        }
-
-        if (applyTitleToTitleView(title)) {
-            mTitleApplied = true;
-        }
-    }
-
-    /**
-     * 尝试把标题写入 TitleView。
-     *
-     * 两条路径都要求 TitleView 的 windowToken 非 null（即已附加到窗口）。
-     * 调用方可能在视图附加之前就设置标题——iApp 的 loading 事件在布局刚加载时
-     * 执行 setVideoSource，此时必然附加不了，标题会静默丢失。这种情况由
-     * {@link #reapplyTitleIfNeeded()} 在 onPrepared 阶段补显示。
-     *
-     * @return 是否写入成功
-     */
-    private boolean applyTitleToTitleView(String title) {
-        if (title == null || title.isEmpty()) {
-            return false;
-        }
-
-        // 方案一：通过 VideoView 获取 TitleView（可能是旧实例）
-        if (mVideoView != null) {
-            com.orange.playerlibrary.component.TitleView titleView = mVideoView.getTitleView();
-            if (titleView != null && titleView.getWindowToken() != null) {
-                titleView.setTitle(title);
-                return true;
-            }
-        }
-
-        // 方案二：遍历父容器找到正确的 TitleView 实例
-        if (mVideoView != null) {
-            android.view.ViewParent parent = mVideoView.getParent();
-            if (parent instanceof android.view.ViewGroup) {
-                android.view.ViewGroup container = (android.view.ViewGroup) parent;
-                for (int i = 0; i < container.getChildCount(); i++) {
-                    android.view.View child = container.getChildAt(i);
-                    if (child instanceof com.orange.playerlibrary.component.TitleView) {
-                        com.orange.playerlibrary.component.TitleView titleView =
-                                (com.orange.playerlibrary.component.TitleView) child;
-                        if (titleView.getWindowToken() != null) {
-                            titleView.setTitle(title);
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        return false;
-    }
-
-    /**
-     * 补显示标题（供播放器在 onPrepared 等「视图必定已附加」的时机调用）。
-     *
-     * 仅在存在待显示标题且尚未成功写入时执行；已写入过的不重复设置，
-     * 避免覆盖用户/调用方之后设置的标题。
-     */
-    public void reapplyTitleIfNeeded() {
-        if (mTitleApplied || mVideoTitle == null || mVideoTitle.isEmpty()) {
-            return;
-        }
-        if (applyTitleToTitleView(mVideoTitle)) {
-            mTitleApplied = true;
-        }
+        setVideoTitle(title);
     }
 
     // ===== 缩略图管理 =====
@@ -720,13 +616,6 @@ public class OrangeVideoController extends OrangeStandardVideoController impleme
      */
     public void setThumbnail(Object thumbnail) {
         mThumbnail = thumbnail;
-        // 同步更新PrepareView的缩略图
-        if (mVideoView != null) {
-            com.orange.playerlibrary.component.PrepareView prepareView = mVideoView.getPrepareView();
-            if (prepareView != null) {
-                prepareView.setThumbnail(thumbnail);
-            }
-        }
     }
 
     /**
@@ -1283,11 +1172,8 @@ public class OrangeVideoController extends OrangeStandardVideoController impleme
      * 更新嗅探按钮状态（根据持久化记录）
      */
     public void updateSniffingButton() {
-        if (mVideoView != null) {
-            com.orange.playerlibrary.component.TitleView titleView = mVideoView.getTitleView();
-            if (titleView != null && mSniffingView != null) {
-                titleView.updateSniffingButton(mSniffingView.getResultCount() > 0);
-            }
+        if (mVideoView != null && mVideoView.getComposeUi() != null) {
+            mVideoView.getComposeUi().requestRefresh();
         }
     }
     

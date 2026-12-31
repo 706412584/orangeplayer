@@ -51,6 +51,7 @@ public class MainActivity extends AppCompatActivity {
 
     private OrangevideoView mVideoView;
     private OrangeVideoController mController;
+    private com.orange.player.compose.CitrusPlayer mCitrus;
     private PiPHelper mPiPHelper;
     private DanmakuControllerImpl mDanmakuController;
     private com.orange.player.session.OrangePlayerSessionHelper mSessionHelper;
@@ -396,9 +397,6 @@ public class MainActivity extends AppCompatActivity {
                 com.orange.playerlibrary.PlayerSettingsManager.getInstance(this)
                         .isAdRemovalEnabled());
         
-        // 默认在 Demo 中开启记忆播放功能
-        com.orange.playerlibrary.PlayerSettingsManager.getInstance(this).setMemoryPlayEnabled(true);
-        
         // 恢复下载路径到外部隐私可见目录，方便测试和查看下载的文件是否完整
         java.io.File privateDir = new java.io.File(getExternalFilesDir(null), "Download");
         com.orange.playerlibrary.download.SimpleDownloadManager.getInstance(this).setDownloadPath(privateDir.getAbsolutePath());
@@ -668,9 +666,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         // 更新标题
-        if (mVideoView.getTitleView() != null) {
-            mVideoView.getTitleView().setTitle(mCurrentTitle);
-        }
+        mController.setVideoTitle(mCurrentTitle);
     }
 
     private String getShortUrl(String url) {
@@ -773,9 +769,7 @@ public class MainActivity extends AppCompatActivity {
         com.shuyu.gsyvideoplayer.GSYVideoManager.releaseAllVideos();
         mVideoView.setUrl(path);
         mVideoView.post(() -> mVideoView.startPlayLogic());
-        if (mVideoView.getTitleView() != null) {
-            mVideoView.getTitleView().setTitle(mCurrentTitle);
-        }
+        mController.setVideoTitle(mCurrentTitle);
     }
 
     /**
@@ -815,8 +809,8 @@ public class MainActivity extends AppCompatActivity {
         // 设置加载动画（默认已是 LINE_SCALE_PULSE_OUT）
         mController.setLoading(OrangeVideoController.IndicatorType.LINE_SCALE_PULSE_OUT);
 
-        // 添加默认控制组件（内部会自动初始化弹幕）
-        mController.addDefaultControlComponent(mCurrentTitle, false);
+        // Compose 接管控制层。addDefaultControlComponent 会额外创建一套 VodControlView。
+        if (mController.getDanmakuController() == null) mController.initDanmaku();
 
         // 获取弹幕控制器（用于加载测试数据）
         if (mController.isDanmakuAvailable()) {
@@ -831,19 +825,29 @@ public class MainActivity extends AppCompatActivity {
         // 设置测试视频列表
         setupVideoList();
 
-        // 启用记忆播放标志位，使得 PlaybackProgressManager 能够生效
-        mVideoView.setKeepVideoPlaying(true);
+        com.orange.playerlibrary.PlayerSettingsManager prefs =
+                com.orange.playerlibrary.PlayerSettingsManager.getInstance(this);
+        mVideoView.setKeepVideoPlaying(prefs.isMemoryPlayEnabled());
+        mController.setVideoTitle(mCurrentTitle);
+        mCitrus = mVideoView.getComposeUi();
+        if (mCitrus == null) throw new IllegalStateException("OrangevideoView 未装配控制层");
+        mCitrus.setHost(findViewById(R.id.player_details), findViewById(R.id.demo_tools),
+                this::pickLocalVideo, this::showPlayHistoryDialog, () -> getOnBackPressedDispatcher().onBackPressed(),
+                url -> {
+                    mEtVideoUrl.setText(url);
+                    playInputUrl(false);
+                });
+        findViewById(R.id.close_demo_tools).setOnClickListener(v -> mCitrus.closeTools());
 
-        // 设置第一个视频（不自动播放，点击播放器可播放）
+        // 准备当前集，不自动播放。
         if (mCurrentUrl != null && !mCurrentUrl.isEmpty()) {
             mVideoView.setUp(mCurrentUrl, true, mCurrentTitle);
         }
-        mVideoView.setLooping(false);
-        mVideoView.setAutoRotateOnFullscreen(true);
+        mVideoView.setAutoRotateOnFullscreen(prefs.isAutoRotateEnabled());
 
         log("✓ 播放器初始化完成");
         log("✓ 加载动画: LINE_SCALE_PULSE_OUT");
-        log("✓ 已设置第一个视频，点击播放器开始播放");
+        log("已准备 " + mCurrentTitle + "，点击播放器开始播放");
     }
 
     /**
@@ -853,8 +857,12 @@ public class MainActivity extends AppCompatActivity {
         mVideoView.addOnStateChangeListener(new OnStateChangeListener() {
             @Override
             public void onPlayStateChanged(int playState) {
-                // 处理嗅探状态
-                if (playState == OrangevideoView.STATE_STARTSNIFFING) {
+                // SDK 选集和自动连播不会经过宿主的地址输入框。
+                if (playState == com.orange.playerlibrary.PlayerConstants.STATE_PLAYING) {
+                    String source = mVideoView.getSourceUrl();
+                    mCurrentUrl = TextUtils.isEmpty(source) ? mVideoView.getUrl() : source;
+                    mCurrentTitle = mController.getVideoTitle();
+                } else if (playState == OrangevideoView.STATE_STARTSNIFFING) {
                     log("🔍 嗅探开始...");
                 } else if (playState == OrangevideoView.STATE_ENDSNIFFING) {
                     log("✓ 嗅探结束");
@@ -949,11 +957,12 @@ public class MainActivity extends AppCompatActivity {
         // 设置视频列表（不再自动设置第一个视频）
         mController.setVideoList(videoList);
         
-        // 手动设置第一个视频的URL和标题
-        if (videoUrls.length > 0) {
-            mCurrentUrl = videoUrls[0];
-            mCurrentTitle = "第1集";
-        }
+        // 记忆播放只恢复待播集数，起播仍由用户控制。
+        int saved = com.orange.playerlibrary.PlayerSettingsManager.getInstance(this).isMemoryPlayEnabled()
+                ? mController.getVideoEventManager().getLastEpisodeIndex() : -1;
+        int initial = saved >= 0 && saved < videoUrls.length ? saved : 0;
+        mCurrentUrl = videoUrls[initial];
+        mCurrentTitle = (String) videoList.get(initial).get("name");
         
         log("✓ 已添加 " + videoUrls.length + " 个选集");
     }
@@ -1026,6 +1035,7 @@ public class MainActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (mCitrus != null && mCitrus.handleBack()) return;
                 // 全屏时 BACK 先退出全屏，而不是退出 App。
                 // 优先读播放器自身的全屏状态（单一真值）；GSYVideoManager.isFullState()
                 // 只反映 GSY 克隆路径的全屏态，单实例全屏下永远为 false。
@@ -1145,6 +1155,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public void onPictureInPictureModeChanged(boolean isInPiP, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPiP, newConfig);
+        if (mCitrus != null) mCitrus.setInPip(isInPiP);
         if (mPiPHelper != null) {
             mPiPHelper.onPictureInPictureModeChanged(isInPiP, mCurrentUrl);
         }
@@ -1152,6 +1163,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (mCitrus != null) mCitrus.dispose();
         super.onDestroy();
         try {
             unregisterReceiver(mTestCmdReceiver);
@@ -1168,6 +1180,10 @@ public class MainActivity extends AppCompatActivity {
             // 销毁前强制保存进度
             mVideoView.savePlaybackProgress();
             mVideoView.release();
+        }
+        if (mController != null) {
+            if (mController.getVideoEventManager() != null) mController.getVideoEventManager().release();
+            mController.releaseSubtitle();
         }
     }
 
@@ -1275,7 +1291,8 @@ public class MainActivity extends AppCompatActivity {
         mCurrentTitle = title.isEmpty() ? "历史视频" : title;
 
         mEtVideoUrl.setText(url);
-        mVideoView.setUp(url, true, mCurrentTitle);
+        mController.setVideoTitle(mCurrentTitle);
+        mVideoView.setUrl(url);
 
         // 设置从历史位置开始播放
         if (position > 0) {
@@ -1283,10 +1300,6 @@ public class MainActivity extends AppCompatActivity {
         }
 
         mVideoView.startPlayLogic();
-
-        if (mVideoView.getTitleView() != null) {
-            mVideoView.getTitleView().setTitle(mCurrentTitle);
-        }
 
         log("▶ 从历史播放: " + getShortUrl(url));
         if (position > 0) {

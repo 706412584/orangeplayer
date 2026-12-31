@@ -360,6 +360,9 @@ public class OpenWithActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                com.orange.player.compose.CitrusPlayer ui =
+                        mVideoView != null ? mVideoView.getComposeUi() : null;
+                if (ui != null && ui.handleBack()) return;
                 if (GSYVideoManager.isFullState(OpenWithActivity.this)) {
                     GSYVideoManager.backFromWindowFull(OpenWithActivity.this);
                     return;
@@ -413,6 +416,9 @@ public class OpenWithActivity extends AppCompatActivity {
     @Override
     public void onPictureInPictureModeChanged(boolean isInPiP, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPiP, newConfig);
+        if (mVideoView != null && mVideoView.getComposeUi() != null) {
+            mVideoView.getComposeUi().setInPip(isInPiP);
+        }
         if (mPiPHelper != null) {
             mPiPHelper.onPictureInPictureModeChanged(isInPiP, mCurrentUrl);
         }
@@ -425,7 +431,14 @@ public class OpenWithActivity extends AppCompatActivity {
         }
         super.onDestroy();
         if (mVideoView != null) {
+            if (mVideoView.getComposeUi() != null) mVideoView.getComposeUi().dispose();
             mVideoView.release();
+            if (mVideoView.getVideoController() != null) {
+                if (mVideoView.getVideoController().getVideoEventManager() != null) {
+                    mVideoView.getVideoController().getVideoEventManager().release();
+                }
+                mVideoView.getVideoController().releaseSubtitle();
+            }
         }
         mIoExecutor.shutdownNow();
     }

@@ -19,7 +19,28 @@
     <com.orange.playerlibrary.OrangevideoView
         android:id="@+id/video_view"
         android:layout_width="match_parent"
-        android:layout_height="220dp" />
+        android:layout_height="wrap_content" />
+
+    <FrameLayout
+        android:id="@+id/player_details"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <LinearLayout
+        android:id="@+id/demo_tools"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:visibility="gone"
+        android:orientation="vertical">
+
+    <Button
+        android:id="@+id/close_demo_tools"
+        style="@style/OrangeButtonSecondary"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:text="返回播放列表" />
 
     <!-- v3 冒烟专用容器：门面 VideoPlayerManager.init() 需要一个父容器。
          尺寸 0 以免影响 demo 正常界面（该入口只验证选集解析，不看画面） -->
@@ -297,6 +318,7 @@
             android:textColor="@color/op_text_tertiary"
             android:textSize="10sp"
             android:text="特色: 弹幕支持 | 视频嗅探 | 画中画 | 手势控制 | 倍速播放 | 拖动预览 | 投屏 | 自定义UI | 实时网速显示 | 选集 | 首帧显示 " />
+    </LinearLayout>
     </LinearLayout>
 </LinearLayout>
 

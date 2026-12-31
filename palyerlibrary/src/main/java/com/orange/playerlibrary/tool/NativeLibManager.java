@@ -854,8 +854,7 @@ public final class NativeLibManager {
                 downloader.shutdown();
                 if (error != null) {
                     Log.e(TAG, "解压失败 " + bundleId + ": " + error);
-                    clearDownloadState(bundleId);
-                    notifyError(sDownloadCallbacks.get(bundleId), error);
+                    notifyError(clearDownloadState(bundleId), error);
                     return;
                 }
                 if (!isInstalled(bundleId)) {
@@ -863,8 +862,7 @@ public final class NativeLibManager {
                             + " isDownloaded=" + isDownloaded(info)
                             + " isBundled=" + isBundled(bundleId)
                             + " source=" + installSource(bundleId));
-                    clearDownloadState(bundleId);
-                    notifyError(sDownloadCallbacks.get(bundleId), "解压后文件不完整");
+                    notifyError(clearDownloadState(bundleId), "解压后文件不完整");
                     return;
                 }
                 // 解压完成且校验通过后才加载（见 load 的注意事项）
@@ -875,8 +873,7 @@ public final class NativeLibManager {
                 Log.d(TAG, "安装结束 " + bundleId + ": loaded=" + loaded
                         + " source=" + installSource(bundleId));
                 notifyProgress(bundleId, 100, bundleSize, bundleSize, "完成");
-                InstallCallback cb = sDownloadCallbacks.get(bundleId);
-                clearDownloadState(bundleId);
+                InstallCallback cb = clearDownloadState(bundleId);
                 if (cb != null) {
                     cb.onSuccess(loaded);
                 }
@@ -885,8 +882,7 @@ public final class NativeLibManager {
             @Override
             public void onError(String error) {
                 downloader.shutdown();
-                InstallCallback cb = sDownloadCallbacks.get(bundleId);
-                clearDownloadState(bundleId);
+                InstallCallback cb = clearDownloadState(bundleId);
                 notifyError(cb, error);
             }
         });
@@ -1069,9 +1065,10 @@ public final class NativeLibManager {
     }
 
     /** 下载结束（成功/失败/取消）时清理状态，避免面板一直显示「下载中」 */
-    private static void clearDownloadState(String bundleId) {
+    private static InstallCallback clearDownloadState(String bundleId) {
+        InstallCallback callback = sDownloadCallbacks.remove(bundleId);
         sDownloadStates.remove(bundleId);
-        sDownloadCallbacks.remove(bundleId);
+        return callback;
     }
 
     private static void notifySuccess(InstallCallback callback, boolean loaded) {

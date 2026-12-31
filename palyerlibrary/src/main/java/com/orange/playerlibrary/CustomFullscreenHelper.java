@@ -371,13 +371,6 @@ public class CustomFullscreenHelper {
                 // 4. 通知状态变化
                 mVideoView.setOrangePlayerState(PlayerConstants.PLAYER_FULL_SCREEN);
 
-                if (mVideoView.getTitleView() != null) {
-                    mVideoView.getTitleView().setVisibility(View.VISIBLE);
-                }
-                if (mVideoView.getVodControlView() != null) {
-                    mVideoView.getVodControlView().onPlayerStateChanged(PlayerConstants.PLAYER_FULL_SCREEN);
-                }
-
                 // 5. 触发渲染视图重新布局（尺寸变化后需要重新测量）
                 mVideoView.requestLayout();
 
@@ -442,13 +435,6 @@ public class CustomFullscreenHelper {
 
                 // 4. 通知状态变化
                 mVideoView.setOrangePlayerState(PlayerConstants.PLAYER_FULL_SCREEN);
-
-                if (mVideoView.getTitleView() != null) {
-                    mVideoView.getTitleView().setVisibility(View.VISIBLE);
-                }
-                if (mVideoView.getVodControlView() != null) {
-                    mVideoView.getVodControlView().onPlayerStateChanged(PlayerConstants.PLAYER_FULL_SCREEN);
-                }
 
                 // 5. 触发渲染视图重新布局（与 enterLandscape 对齐，避免竖屏全屏后短暂错尺寸）
                 mVideoView.requestLayout();
@@ -606,13 +592,6 @@ public class CustomFullscreenHelper {
 
                 // 4. 通知状态变化
                 mVideoView.setOrangePlayerState(PlayerConstants.PLAYER_NORMAL);
-
-                if (mVideoView.getTitleView() != null) {
-                    mVideoView.getTitleView().setVisibility(View.GONE);
-                }
-                if (mVideoView.getVodControlView() != null) {
-                    mVideoView.getVodControlView().onPlayerStateChanged(PlayerConstants.PLAYER_NORMAL);
-                }
 
                 // 5. 触发渲染视图重新布局
                 mVideoView.requestLayout();

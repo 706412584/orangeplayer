@@ -262,7 +262,8 @@ public class SubtitleManager {
             return;
         }
         
-        mCurrentSubtitlePath = url;
+        final int generation = mGeneration;
+        final String path = url;
         mExecutor.execute(() -> {
             try {
                 String content;
@@ -281,7 +282,7 @@ public class SubtitleManager {
                             : "字幕解析结果为空（格式不匹配或文件损坏）";
                     Log.e(TAG, "Load subtitle failed: " + failReason);
                     mHandler.post(() -> {
-                        if (listener != null) {
+                        if (generation == mGeneration && listener != null) {
                             listener.onLoadFailed(failReason);
                         }
                     });
@@ -289,6 +290,8 @@ public class SubtitleManager {
                 }
 
                 mHandler.post(() -> {
+                    if (generation != mGeneration) return; // 已换集或释放，不能覆盖新视频的字幕
+                    mCurrentSubtitlePath = path;
                     mSubtitles.clear();
                     mAppendedFrom = -1;   // 整体替换后原 ASR 追加区间失效
                     mSubtitles.addAll(subtitles);
@@ -303,7 +306,7 @@ public class SubtitleManager {
             } catch (Exception e) {
                 Log.e(TAG, "Load subtitle failed", e);
                 mHandler.post(() -> {
-                    if (listener != null) {
+                    if (generation == mGeneration && listener != null) {
                         listener.onLoadFailed(e.getMessage());
                     }
                 });
@@ -335,7 +338,8 @@ public class SubtitleManager {
             return;
         }
         
-        mCurrentSubtitlePath = uri.toString();
+        final int generation = mGeneration;
+        final String path = uri.toString();
         mExecutor.execute(() -> {
             try {
                 String content = readFromUri(uri);
@@ -350,7 +354,7 @@ public class SubtitleManager {
                             : "字幕解析结果为空（格式不匹配或文件损坏）";
                     Log.e(TAG, "Load subtitle from Uri failed: " + failReason);
                     mHandler.post(() -> {
-                        if (listener != null) {
+                        if (generation == mGeneration && listener != null) {
                             listener.onLoadFailed(failReason);
                         }
                     });
@@ -358,6 +362,8 @@ public class SubtitleManager {
                 }
 
                 mHandler.post(() -> {
+                    if (generation != mGeneration) return; // 已换集或释放，不能覆盖新视频的字幕
+                    mCurrentSubtitlePath = path;
                     mSubtitles.clear();
                     mAppendedFrom = -1;   // 整体替换后原 ASR 追加区间失效
                     mSubtitles.addAll(subtitles);
@@ -372,7 +378,7 @@ public class SubtitleManager {
             } catch (Exception e) {
                 Log.e(TAG, "Load subtitle from Uri failed", e);
                 mHandler.post(() -> {
-                    if (listener != null) {
+                    if (generation == mGeneration && listener != null) {
                         listener.onLoadFailed(e.getMessage());
                     }
                 });
@@ -1090,7 +1096,7 @@ public class SubtitleManager {
         return now.equals(mSourceUrl);
     }
 
-    /** 字幕世代号：clear() 自增，用于丢弃在途的异步 append */
+    /** 字幕世代号：clear() 自增，用于丢弃旧播放源在途的加载和追加。 */
     private volatile int mGeneration;
 
     public void release() {

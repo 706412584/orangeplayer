@@ -14,8 +14,6 @@ import android.widget.Toast;
 
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.orange.playerlibrary.component.VodControlView;
-
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.function.Consumer;
@@ -41,9 +39,6 @@ public class VideoEventManager {
     private final OrangeVideoController mController;
     private final PlayerSettingsManager mSettingsManager;
     private final OrangeSharedSqlite mSqlite;
-    
-    // 组件引用
-    private VodControlView mVodControlView;
     
     // 对话框引
     private AlertDialog mCurrentSetupDialog;
@@ -160,7 +155,8 @@ public class VideoEventManager {
         } catch (Throwable ignored) {
         }
         try {
-            stopOcrTranslate();
+            // 销毁时只释放识别资源，不再切换渲染模式并重载视频。
+            releaseOcrManager();
         } catch (Throwable ignored) {
         }
         // mVideoView/mController 为 final 且构造注入，不置空；解绑监听已使其失去事件源
@@ -495,101 +491,11 @@ public class VideoEventManager {
     }
     
     /**
-     * 绑定控制器组件
-     */
-    public void bindControllerComponents(VodControlView vodControlView) {
-        mVodControlView = vodControlView;
-        bindControllerEvents();
-    }
-    
-    /**
-     * 绑定 TitleView 组件
-     */
-    public void bindTitleView(com.orange.playerlibrary.component.TitleView titleView) {
-        if (titleView != null) {
-            // 绑定设置按钮点击事件
-            titleView.setOnSettingsClickListener(v -> {
-                showSetupDialog();
-            });
-            
-            // 绑定投屏按钮点击事件
-            titleView.setOnCastClickListener(v -> {
-                showCastDialog();
-            });
-            
-            // 绑定小窗按钮点击事件
-            titleView.setOnWindowClickListener(v -> {
-                onSmallWindowPlayClick();
-            });
-        }
-    }
-    
-    /**
-     * 绑定基础事件
+     * 绑定基础事件（2.0 的 Compose 控制层直接调用 VideoEventManager 方法）
      */
     private void bindEvents() {
-        // 倍速按钮事
-        // 注意：这里使用接口方式绑定，实际调用在bindControllerEvents
     }
-    
-    /**
-     * 绑定控制器事
-     */
-    private void bindControllerEvents() {
-                
-        if (mVodControlView == null) {
-                        return;
-        }
-        
-        // 绑定倍速按钮点击事
-                mVodControlView.setOnSpeedControlClickListener(v -> {
-                        showSpeedDialog();
-        });
-        
-        // 绑定选集按钮点击事件
-                mVodControlView.setOnEpisodeSelectClickListener(v -> {
-                        showPlaylistDialog();
-        });
-        
-        // 绑定弹幕开关按钮点击事件
-        mVodControlView.setOnDanmuToggleClickListener(v -> {
-            toggleDanmaku(v);
-        });
-        
-        // 绑定弹幕设置按钮点击事件
-        mVodControlView.setOnDanmuSetClickListener(v -> {
-            showDanmakuSettingsDialog();
-        });
-        
-        // 绑定弹幕输入框点击事件
-        mVodControlView.setOnDanmuInputClickListener(v -> {
-            showDanmakuInputDialog();
-        });
-        
-        // 绑定跳过片头片尾按钮点击事件
-        mVodControlView.setOnSkipOpeningClickListener(v -> {
-            showSkipDialog();
-        });
-        
-        // 绑定下一集按钮点击事件
-        mVodControlView.setOnPlayNextClickListener(v -> {
-            playNextEpisode();
-        });
-        
-        // 绑定字幕按钮点击事件
-        mVodControlView.setOnSubtitleToggleClickListener(v -> {
-            showSubtitleDialog(v);
-        });
-        
-        // 绑定播放按钮长按事件（用于长按倍速）
-        ImageView playButton = mVodControlView.getPlayButton();
-        if (playButton != null) {
-                        setupLongPressSpeed(playButton);
-        } else {
-                    }
-        
-            }
-    
+
     /**
      * 显示倍速选择对话
      */
@@ -1156,6 +1062,31 @@ public class VideoEventManager {
         }
     }
     
+    /** 复用已有业务入口，不要求调用方持有或点击 XML 控件。 */
+    public enum ControlAction {
+        CAST, SMALL_WINDOW, DOWNLOAD, SCREENSHOT, TIMER, DANMAKU, SEND_DANMAKU, DANMAKU_SETTINGS,
+        PICK_SUBTITLE, AI_SETTINGS, TRANSLATE, OCR_SETTINGS, ASR_SETTINGS, VIDEO_FILTER
+    }
+
+    public void performControlAction(ControlAction action) {
+        switch (action) {
+            case CAST: showCastDialog(); break;
+            case SMALL_WINDOW: onSmallWindowPlayClick(); break;
+            case DOWNLOAD: onDownloadVideoClick(); break;
+            case SCREENSHOT: onScreenshotClick(); break;
+            case TIMER: showTimerCloseDialog(); break;
+            case DANMAKU: toggleDanmaku(null); break;
+            case SEND_DANMAKU: showDanmakuInputDialog(); break;
+            case DANMAKU_SETTINGS: showDanmakuSettingsDialog(); break;
+            case PICK_SUBTITLE: showSubtitleFilePicker(); break;
+            case AI_SETTINGS: showAiSettingsDialog(); break;
+            case TRANSLATE: startAiTranslate(); break;
+            case OCR_SETTINGS: showOcrTranslateSettings(); break;
+            case ASR_SETTINGS: showSubtitleDialog(null); break;
+            case VIDEO_FILTER: showVideoFilterDialog(); break;
+        }
+    }
+
     // ==================== 设置对话====================
     
     /**
@@ -1507,7 +1438,7 @@ public class VideoEventManager {
     /**
      * 选择播放引擎
      */
-    private void selectEngine(String engine) {
+    public void selectEngine(String engine) {
         // so 已改为按需下载：未就绪的内核不能直接切（会静默回退却谎报切换成功），
         // 也不该写入偏好（否则下次启动又走一遍回退）。改为引导下载。
         if (com.orange.playerlibrary.utils.PlayerEngineAvailability.needsDownload(engine)) {
@@ -1684,7 +1615,7 @@ public class VideoEventManager {
     /**
      * 选择解码方式
      */
-    private void selectDecodeMode(String mode) {
+    public void selectDecodeMode(String mode) {
         String oldMode = mSettingsManager.getDecodeMode();
         if (oldMode.equals(mode)) {
             return; // 没有变化
@@ -1987,28 +1918,6 @@ public class VideoEventManager {
         // 保存设置
         mSettingsManager.setBottomProgressEnabled(newState);
         
-        // 更新 VodControlView 的进度条显示（静态设置）
-        VodControlView.setBottomProgress(newState);
-        
-        // 立即更新当前 VodControlView 实例的进度条显示
-        VodControlView vodControlView = getActualVodControlView();
-        android.util.Log.d("VideoEventManager", "  vodControlView=" + vodControlView);
-        
-        if (vodControlView != null) {
-            vodControlView.showBottomProgress(newState);
-        } else {
-            android.util.Log.w("VideoEventManager", "  vodControlView is null!");
-        }
-        
-        // 同时更新所有可能存在的 VodControlView 实例
-        if (mVideoView != null) {
-            VodControlView mainVodControlView = mVideoView.getVodControlView();
-            if (mainVodControlView != null && mainVodControlView != vodControlView) {
-                android.util.Log.d("VideoEventManager", "  Also updating mainVodControlView=" + mainVodControlView);
-                mainVodControlView.showBottomProgress(newState);
-            }
-        }
-        
         // 更新图标
         if (progressBarIcon != null) {
             progressBarIcon.setImageResource(newState ? R.drawable.ic_progress_on : R.drawable.ic_progress_off);
@@ -2039,14 +1948,9 @@ public class VideoEventManager {
         // getUrl() 会返回 mOriginUrl（当前播放的 URL）或 mVideoUrl
         String url = mVideoView.getUrl();
         
-        // 优先从 TitleView 获取标题（最新的显示标题）
-        // 如果为空，再从 Controller 获取
-        String title = null;
-        if (mVideoView.getTitleView() != null) {
-            title = mVideoView.getTitleView().getTitle();
-        }
+        String title = mController.getVideoTitle();
         if (title == null || title.isEmpty()) {
-            title = mController.getVideoTitle();
+            title = "未命名视频";
         }
         if (title == null || title.isEmpty()) {
             title = "未命名视频";
@@ -3334,14 +3238,12 @@ public class VideoEventManager {
         // 记住这一集，供下次启动恢复
         rememberCurrentEpisodeIndex(item);
 
-        // 直接设置标题，不拼接
-        mController.setVideoTitle(name);
-
-        // 播放视频
-        @SuppressWarnings("unchecked")
-        HashMap<String, String> headers = (HashMap<String, String>) item.get("headers");
-        mVideoView.setUrl(url, headers);
+        // release 会保存旧进度并解绑 SkipManager，必须在写入新集的 URL 之前执行。
         mVideoView.release();
+        mController.setVideoTitle(name);
+        @SuppressWarnings("unchecked")
+        java.util.Map<String, String> headers = (java.util.Map<String, String>) item.get("headers");
+        mVideoView.setUrl(url, headers);
         mVideoView.startPlayLogic();
     }
 
@@ -3434,33 +3336,13 @@ public class VideoEventManager {
     /**
      * 播放指定集数
      */
-    private void playEpisode(int index) {
+    public void playEpisode(int index) {
         ArrayList<HashMap<String, Object>> videoList = mController.getVideoList();
         if (videoList == null || index < 0 || index >= videoList.size()) {
             return;
         }
         
-        HashMap<String, Object> item = videoList.get(index);
-        String url = item.get("url") != null ? item.get("url").toString() : "";
-        String name = item.get("name") != null ? item.get("name").toString() : "";
-        
-        if (url.isEmpty()) {
-            showToast("播放地址异常");
-            return;
-        }
-
-        // 记住这一集，供下次启动恢复
-        rememberCurrentEpisodeIndex(item);
-
-        // 直接设置标题，不拼接
-        mController.setVideoTitle(name);
-
-        // 播放视频
-        @SuppressWarnings("unchecked")
-        HashMap<String, String> headers = (HashMap<String, String>) item.get("headers");
-        mVideoView.setUrl(url, headers);
-        mVideoView.release();
-        mVideoView.startPlayLogic();
+        playEpisodeFromList(videoList.get(index));
     }
 
     /**
@@ -3590,13 +3472,10 @@ public class VideoEventManager {
         boolean newState = !currentState;
         // 保存设置
         mSettingsManager.setDanmakuEnabled(newState);
-        // 从点击的View向上找到VodControlView
-        VodControlView actualVodControlView = findParentVodControlView(clickedView);
-        if (actualVodControlView != null) {
-            actualVodControlView.updateDanmakuToggleState(newState);
-        } else {
+        if (mVideoView != null && mVideoView.getComposeUi() != null) {
+            mVideoView.getComposeUi().requestRefresh();
         }
-        
+
         // 通知外部监听器（如果有DanmaView组件）
         if (mOnDanmakuStateChangeListener != null) {
             mOnDanmakuStateChangeListener.onDanmakuStateChanged(newState);
@@ -3608,46 +3487,6 @@ public class VideoEventManager {
         }
         
         showToast(newState ? "弹幕已开启" : "弹幕已关闭");
-    }
-    
-    /**
-     * 从View向上遍历找到父VodControlView
-     */
-    private VodControlView findParentVodControlView(View view) {
-        if (view == null) return null;
-        
-        android.view.ViewParent parent = view.getParent();
-        while (parent != null) {
-            if (parent instanceof VodControlView) {
-                return (VodControlView) parent;
-            }
-            parent = parent.getParent();
-        }
-        return null;
-    }
-    
-    /**
-     * 获取当前实际显示的VodControlView
-     * 如果是全屏模式，返回全屏播放器的VodControlView
-     */
-    private VodControlView getActualVodControlView() {
-        // 首先尝试获取全屏播放器的VodControlView
-        if (mActivity != null) {
-            android.view.ViewGroup vp = (android.view.ViewGroup) mActivity.findViewById(android.view.Window.ID_ANDROID_CONTENT);
-            if (vp != null) {
-                android.view.View fullView = vp.findViewById(com.shuyu.gsyvideoplayer.GSYVideoManager.FULLSCREEN_ID);
-                if (fullView instanceof OrangevideoView) {
-                    OrangevideoView fullPlayer = (OrangevideoView) fullView;
-                    VodControlView fullVodControlView = fullPlayer.getVodControlView();
-                    if (fullVodControlView != null) {
-                        return fullVodControlView;
-                    }
-                }
-            }
-        }
-        
-        // 如果没有全屏播放器，返回当前绑定的VodControlView
-        return mVodControlView;
     }
     
     /**
@@ -4030,12 +3869,30 @@ public class VideoEventManager {
                 : R.drawable.btn_bundle_delete_bg);    // 关：中性描边
     }
 
+    public boolean areSubtitlesVisible() {
+        return mNativeAssPath != null ? mSettingsManager.isSubtitleEnabled() : mController.isSubtitleEnabled();
+    }
+
+    /** 两套控件共用：原生 ASS 需挂卸字幕轨，关闭普通字幕时同时停止识别与翻译。 */
+    public void setSubtitlesVisible(boolean enabled) {
+        mSettingsManager.setSubtitleEnabled(enabled);
+        if (mNativeAssPath != null) {
+            mVideoView.setNativeAssSubtitle(enabled ? mNativeAssPath : null);
+        } else if (enabled) {
+            mController.getSubtitleManager().show();
+            mController.startSubtitle();
+        } else {
+            mController.getSubtitleManager().hide();
+            mController.stopSubtitle();
+            // 未启动 OCR 时不要切回 SurfaceView，否则普通字幕开关也会重载视频。
+            if (mOcrSubtitleManager != null) stopOcrTranslate();
+            stopProgressiveAsr();
+        }
+    }
+
     private void showSubtitleDialog(View clickedView) {
         hideController();
-        
-        // 从点击的 View 找到实际的 VodControlView（全屏模式下需要）
-        VodControlView actualVodControlView = findParentVodControlView(clickedView);
-        
+
         try {
             View dialogView = View.inflate(mActivity, R.layout.subtitle_dialog, null);
             
@@ -4052,34 +3909,14 @@ public class VideoEventManager {
             android.widget.TextView subtitleSwitch = dialogView.findViewById(R.id.subtitle_switch);
             if (subtitleSwitch != null) {
                 // 原生渲染模式下 SubtitleView 可见性由宿主控制（启用时强制 hide），
-                // 开关语义映射为 mpv 字幕轨挂/卸，初始态用路径存在性判断
-                final boolean[] subtitleOn = {mNativeAssPath != null
-                        || mController.isSubtitleEnabled()};
+                // 开关语义映射为 mpv 字幕轨挂/卸，初始态读取开关偏好
+                final boolean[] subtitleOn = {areSubtitlesVisible()};
                 renderSwitchButton(subtitleSwitch, subtitleOn[0]);
                 subtitleSwitch.setOnClickListener(v -> {
                     boolean isChecked = !subtitleOn[0];
                     subtitleOn[0] = isChecked;
                     renderSwitchButton(subtitleSwitch, isChecked);
-                    mSettingsManager.setSubtitleEnabled(isChecked);
-                    if (mNativeAssPath != null) {
-                        // 原生模式：开关直接控制 mpv 字幕轨
-                        mVideoView.setNativeAssSubtitle(isChecked ? mNativeAssPath : null);
-                    } else if (isChecked) {
-                        mController.getSubtitleManager().show();
-                        mController.startSubtitle();
-                    } else {
-                        mController.getSubtitleManager().hide();
-                        mController.stopSubtitle();
-                        // 字幕关闭 = 识别/翻译全部停止（OCR 翻译、渐进 ASR、
-                        // 悬浮环、渐进翻译），否则识别结果无处显示、
-                        // 悬浮进度环残留（真机实测）
-                        stopOcrTranslate();
-                        stopProgressiveAsr();
-                    }
-                    // 更新按钮状态
-                    if (actualVodControlView != null) {
-                        actualVodControlView.updateSubtitleToggleState(isChecked);
-                    }
+                    setSubtitlesVisible(isChecked);
                 });
             }
             
@@ -5066,11 +4903,8 @@ public class VideoEventManager {
      * 仅影响图标 alpha 提示，不影响字幕实际渲染。
      */
     private void syncSubtitleSwitchUi() {
-        try {
-            if (mVodControlView != null) {
-                mVodControlView.updateSubtitleToggleState(true);
-            }
-        } catch (Exception ignored) {
+        if (mVideoView != null && mVideoView.getComposeUi() != null) {
+            mVideoView.getComposeUi().requestRefresh();
         }
     }
 
@@ -6395,10 +6229,8 @@ public class VideoEventManager {
             public void onLoadSuccess(int count) {
                 mActivity.runOnUiThread(() -> {
                     showToast("字幕加载成功，共 " + count + " 条");
-                    // 用户主动加载字幕的意图即显示：开启字幕显示（mEnabled=true）
-                    // 并确保 update 循环运行，否则字幕永不渲染（updateSubtitle 依赖 mEnabled）
-                    mController.getSubtitleManager().show();
-                    mController.startSubtitle();
+                    disableNativeAssRender();
+                    setSubtitlesVisible(true);
                     // 保存本地字幕记忆
                     String videoUrl = mVideoView.getUrl();
                     if (videoUrl != null) {
@@ -6457,7 +6289,7 @@ public class VideoEventManager {
     /**
      * 从 URL 加载字幕
      */
-    private void loadSubtitleFromUrl(String url) {
+    public void loadSubtitleFromUrl(String url) {
         String videoUrl = mVideoView.getUrl();
         // mpv 引擎：ASS URL 直接交给 sub-add（mpv 可读网络字幕），libass 原生渲染
         if (isAssSubtitlePath(url)
@@ -6487,9 +6319,8 @@ public class VideoEventManager {
             public void onLoadSuccess(int count) {
                 mActivity.runOnUiThread(() -> {
                     showToast("字幕加载成功，共 " + count + " 条");
-                    // 用户主动加载字幕的意图即显示：开启字幕显示并启动循环
-                    mController.getSubtitleManager().show();
-                    mController.startSubtitle();
+                    disableNativeAssRender();
+                    setSubtitlesVisible(true);
                     // 保存网络字幕记忆
                     String videoUrl = mVideoView.getUrl();
                     if (videoUrl != null) {
@@ -6516,7 +6347,7 @@ public class VideoEventManager {
      * mpv 原生字幕模式下同时下发 sub-delay（libass 自按 pts 取帧，
      * SubtitleManager 的时间轴偏移对原生渲染无效）。
      */
-    private void applySubtitleDelay(long delayMs) {
+    public void applySubtitleDelay(long delayMs) {
         if (mController == null || mController.getSubtitleManager() == null) {
             return;
         }
@@ -6532,7 +6363,7 @@ public class VideoEventManager {
     }
 
     /** 应用音频延迟（mpv 内核专属）并按视频持久化；返回是否生效 */
-    private boolean applyAudioDelay(long delayMs) {
+    public boolean applyAudioDelay(long delayMs) {
         boolean ok = mVideoView.setAudioDelayMs(delayMs);
         String videoUrl = mVideoView.getUrl();
         if (videoUrl != null) {
@@ -6762,9 +6593,7 @@ public class VideoEventManager {
                     public void onLoadSuccess(int count) {
                         mActivity.runOnUiThread(() -> {
                             Log.d(TAG, "自动加载本地字幕成功，共 " + count + " 条");
-                            // 记忆恢复加载即显示（用户上次是开着字幕的）
-                            mController.getSubtitleManager().show();
-                            mController.startSubtitle();
+                            if (mSettingsManager.isSubtitleEnabled()) mController.startSubtitle();
                         });
                     }
                     
@@ -6794,9 +6623,7 @@ public class VideoEventManager {
                 public void onLoadSuccess(int count) {
                     mActivity.runOnUiThread(() -> {
                         Log.d(TAG, "自动加载网络字幕成功，共 " + count + " 条");
-                        // 记忆恢复加载即显示（用户上次是开着字幕的）
-                        mController.getSubtitleManager().show();
-                        mController.startSubtitle();
+                        if (mSettingsManager.isSubtitleEnabled()) mController.startSubtitle();
                     });
                 }
                 
@@ -7836,15 +7663,19 @@ public class VideoEventManager {
     // OCR 字幕管理器引用
     private com.orange.playerlibrary.ocr.OcrSubtitleManager mOcrSubtitleManager;
     
-    /**
-     * 停止 OCR 翻译
-     */
-    public void stopOcrTranslate() {
+    private void releaseOcrManager() {
         if (mOcrSubtitleManager != null) {
             mOcrSubtitleManager.release();
             mOcrSubtitleManager = null;
         }
-        
+    }
+
+    /**
+     * 停止 OCR 翻译
+     */
+    public void stopOcrTranslate() {
+        releaseOcrManager();
+
         // 切换回 SurfaceView 模式（Android Q+ 需要 SurfaceView 才能无缝切换全屏）
         try {
             String currentEngine = mSettingsManager.getPlayerEngine();
