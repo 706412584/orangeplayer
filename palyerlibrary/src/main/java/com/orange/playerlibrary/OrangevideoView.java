@@ -5252,13 +5252,13 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
                         // 释放旧的播放器
                         release();
 
-                        // 设置新视频
-                        setUp(url, false, title);
-
-                        // 设置请求头
+                        // 设置请求头（GSY v16：请求头随本次 setUp 冻结，必须在 setUp 之前预置）
                         if (videoInfo.headers != null && !videoInfo.headers.isEmpty()) {
                             setMapHeadData(videoInfo.headers);
                         }
+
+                        // 设置新视频
+                        setUp(url, false, title);
 
                         // 开始播放
                         post(new Runnable() {

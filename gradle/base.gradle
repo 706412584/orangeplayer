@@ -1,8 +1,8 @@
 android {
-    compileSdk 35
+    compileSdk 36
 
     defaultConfig {
-        minSdk 14  // 修改为支持 Android 4.0
+        minSdk 23  // GSYVideoPlayer v16 核心最低 API 23（旧 API 14–22 在 release/1.x-legacy 分支）
         targetSdk 33
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
