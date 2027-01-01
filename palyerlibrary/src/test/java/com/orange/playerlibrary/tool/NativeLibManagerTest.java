@@ -151,7 +151,7 @@ public class NativeLibManagerTest {
             // 不硬编码具体版本号——否则每次发版都要改测试。这里只校验形态，
             // 再单独断言四个源的 tag 一致（混用会让跨源续传拿到不同字节）。
             assertTrue("URL 缺少版本段: " + url,
-                    url.matches(".*/v\\d+\\.\\d+\\.\\d+/asr-arm64-v8a\\.zip"));
+                    url.matches(".*/v\\d+(?:\\.\\d+)+/asr-arm64-v8a\\.zip"));
         }
         String tag = extractTag(arm64.urls[0]);
         for (String url : arm64.urls) {

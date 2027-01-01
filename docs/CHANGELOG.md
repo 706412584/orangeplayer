@@ -1,4 +1,43 @@
 # OrangePlayer 更新日志
+## [2.0] - 2027-01-02
+
+### ⚠️ 不兼容变更与兼容边界
+
+- **橘瓣 Compose UI 2.0 并入核心 `:palyerlibrary`**：不再有独立的 `:orange-player-compose` 模块，`OrangevideoView` 默认装配唯一控制层 `CitrusPlayer`，标准屏、竖屏全屏、横屏全屏共享同一实例和播放会话；单实例全屏改为 `NORMAL / PORTRAIT_FULLSCREEN / LANDSCAPE_FULLSCREEN` 三态状态机，宿主通过 `FullscreenHelper.request(...)` 切换。
+- **核心 `minSdk 23`**：旧点播控件 `PrepareView`、`TitleView`、`VodControlView`、`CompleteView`、`ErrorView`、`LiveControlView`、`GestureView` 及其布局和旧控件 getter 已移除。API 14–22、旧 UI 或 TV 旧控制层请使用 `release/1.x-legacy` 分支（基于 1.5.7）。
+- **兼容保留**：`OrangevideoView`、`OrangeVideoController`、`VideoEventManager`、`PlayerSettingsManager` 的播放业务包名和既有 public 方法签名保留；`addDefaultControlComponent()` 保留为幂等兼容入口，只设置标题并确保 2.0 控制层存在。宿主通过 `controller.setVideoTitle()`、`VideoEventManager`、`video.getComposeUi()` 等业务 API 接入，不再直接操作旧 View 树。
+
+### ✨ 新增
+
+- **播放与设置面板**：标准屏、竖屏全屏、横屏全屏控制台；选集、倍速、长按倍速、画面设置、播放偏好、内核与解码、字幕、扩展包、定时关闭、片头片尾均由橘瓣 Compose 页面提供。
+- **二级界面统一迁移**：弹幕输入/发送/参数设置、语音生成字幕、OCR 扫描区域编辑与语言包、AI 翻译/模型设置、网页视频嗅探与录制入口、DLNA 投屏设备搜索与控制、播放历史与诊断工具、内核补装确认及任务进度统一接入 Compose 任务层；系统权限窗与系统文件选择器保持系统流程。
+- **视频下载与任务管理**：下载面板按原始 HTTP(S) 地址去重并携带对应播放源请求头，默认仅勾选当前可下载源，支持多选、全选/取消全选；任务管理支持暂停/继续/重试、进度展示、删除二次确认、跨进程任务恢复与完成后本地回放。
+- **宿主容器与回调**：`CitrusPlayer.setHost()` 支持标准屏详情容器、调试工具区、本地文件选择、历史、返回和打开链接回调；无详情容器时设置面板使用播放器内覆盖层，完整生命周期与返回键接入见 UI 2.0 迁移指南。
+- **Demo 2.0**：测试台重构为「播放 / 选集 / 弹幕字幕 / 工具」四个标签页，新增橘瓣 2.0 自适应启动图标、Android 13 单色主题图标及全密度兼容 PNG。
+
+### 🐛 修复
+
+- **字幕扫描框编辑**：编辑期间隐藏普通播放控件和选集，阻止点击穿透与误触播放；扫描区域归一化处理非法、NaN、过窄或反向坐标。
+- **字幕与翻译**：文本字幕加载、显示开关与延迟单位统一为毫秒；换集后旧字幕请求的成功/失败回调失效，避免旧结果串集；AI 模型列表仅在请求发起时的 baseUrl/API Key 未变化时回写，API Key 输入采用密码遮罩。
+- **下载任务状态**：修复暂停后旧解析/下载回调复活任务、删除时回调重新写入任务、恢复任务时覆盖活动任务、HLS 合并恢复重复标记完成、已完成 HLS 的播放校验、断点续传服务器返回 200 时从零写入、分片越界及重命名重复等问题；未完成的半截文件不再作为本地视频直接播放。
+- **投屏稳定性**：投屏搜索改为由当前任务持有独立 SSDP Socket，修复异步初始化尚未完成时立即发送导致空指针的问题；离页停止搜索，关闭面板不停止电视播放。
+- **二级面板稳定性**：语音/OCR 缺组件时给出明确提示且仍可进入扫描框和语言包；OCR 扫描区域与语言包选择复用原业务；诊断页静音/恢复音量可用；任务进度回调切主线程，画中画时隐藏 Compose 任务覆盖层，释放后不再更新界面。
+- **构建与单测**：GSYVideoPlayer 合入 v16.0.0 源码后，更新 release APK 工作流对上游已 strip 的 IJK 原生库体积校验阈值；修复普通 JVM 环境未初始化 Looper 时 `LoadingStateHelper.calculateSpeed()` 的空指针，核心全量单测 463 项全部通过。
+
+### 🏗️ 构建与发布
+
+- 合并上游 GSYVideoPlayer v16.0.0 源码（核心/子模块最低 API 23、`compileSdk 36`），同步上游 native so、请求头按请求冻结与外挂字幕管线变更。
+- Maven Central 发布 `io.github.706412584:orangeplayer:2.0` 及全部 14 个同版本模块（GSY 系列、`orange-downloader`、`orange-ffmpeg`、`orangeplayer-mpv`）；`libmpv:1.0.0` 保持已发布坐标不重复上传。
+- 原生组件包和多架构 APK 继续作为 `v2.0` Release 资产发布，`NativeLibManager.RELEASE_TAG` 同步为 `v2.0`，支持 Gitee / GitHub 镜像回退与断点续传。
+
+### ✅ 验证与边界
+
+- `:app:assembleDebug` 构建通过；Compose 聚焦单测 9 项通过；核心全量单测 463 项全部通过。
+- 黑鲨 SKW-A0（Android 10、arm64）覆盖主要播放路径、扫描框、二级面板、网页投屏无设备搜索、本地小型 OCR 扩展下载与安装、MP4 暂停/重启续传与本地回放。
+- 真实电视投屏控制、实际语音/OCR/翻译模型链路、PiP 下任务显示、系统文件选择、真实网页嗅探/录制及付费翻译 API 未完整设备验收，升级前请按目标宿主单独验证。
+
+---
+
 ## [1.5.7] - 2026-10-11
 
 ### ✨ 新增

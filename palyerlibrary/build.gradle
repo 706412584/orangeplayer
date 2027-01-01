@@ -55,7 +55,7 @@ dependencies {
 
     // UI 2.0（橘瓣 Compose）直接随核心模块提供
     implementation platform('androidx.compose:compose-bom:2025.10.01')
-    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.foundation:foundation:1.9.4'
     
     // Glide 图片加载库（用于缩略图加载）- 兼容 API 14
     implementation 'com.github.bumptech.glide:glide:4.12.0'

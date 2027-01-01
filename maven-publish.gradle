@@ -15,7 +15,7 @@ ext {
     
     // POM information
     pomGroupId = 'io.github.706412584'
-    pomVersion = '1.5.7'
+    pomVersion = '2.0'
     pomUrl = 'https://github.com/706412584/orangeplayer'
     pomScmUrl = 'https://github.com/706412584/orangeplayer.git'
     pomScmConnection = 'scm:git:git://github.com/706412584/orangeplayer.git'
@@ -31,7 +31,7 @@ ext {
 // Common POM configuration method
 ext.configurePom = { pom ->
     pom.name = 'OrangePlayer'
-    pom.description = 'Enhanced Android video player library based on GSYVideoPlayer, supports Android 4.0+ (API 14+), includes multiple player engines, subtitles, danmaku, OCR recognition, speech recognition and more'
+    pom.description = 'OrangePlayer 2.0 Android video player SDK based on GSYVideoPlayer, minSdk 23, with Compose UI, multiple player engines, subtitles, danmaku, OCR, speech recognition, downloads and extensions'
     pom.url = pomUrl
     pom.licenses {
         license {

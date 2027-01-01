@@ -85,7 +85,7 @@ public final class NativeLibManager {
      * 组件包所属的 release tag。发版时需与 APK 同步更新：
      * 资产地址为 releases/download/&lt;tag&gt;/&lt;bundle&gt;-&lt;abi&gt;.zip。
      */
-    private static final String RELEASE_TAG = "v1.5.7";
+    private static final String RELEASE_TAG = "v2.0";
 
     private static final String RELEASE_URL_PREFIX =
             "https://github.com/706412584/orangeplayer/releases/download/";
@@ -201,9 +201,9 @@ public final class NativeLibManager {
                     LIBS_TRANSLATE),
             // ===== 播放内核 =====
             new BundleInfo(BUNDLE_IJK, "IJK 播放内核",
-                    3_052_344L, 2_741_769L, 7_145_712L, 5_604_944L,
-                    "b441ca06be12fc74f437cc420b9214dfdb41c8f08a5bdb3908b785e9d139519f",
-                    "3acf9985808316db9180baa2a2f0f87171e6ab5990f50613c89e1b91383e93c8",
+                    6_270_738L, 5_363_553L, 15_483_544L, 11_676_816L,
+                    "91ed1ff6261504f91a78330c59a5d4b5e5f16d0c3a5b55a23dccb98bf36228d3",
+                    "35d4fed1e2efc8eaa1565abb1887c60ee1b29cdb54640048ed96eb9779b87ef4",
                     LIBS_IJK),
             new BundleInfo(BUNDLE_ALI, "阿里云播放内核",
                     4_361_846L, 4_109_824L, 11_828_288L, 9_048_916L,

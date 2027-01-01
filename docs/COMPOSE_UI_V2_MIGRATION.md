@@ -6,7 +6,7 @@
 
 - 本仓库的 `:app` 主播放页和外部打开页已使用默认 2.0 控制层，不要再手动创建第二个 `CitrusPlayer`。
 - 核心 `minSdk 23`。需要 API 14–22、旧 UI 或旧 TV 控制层的宿主使用 `release/1.x-legacy` 分支（基于 1.5.7）；本分支不再包含 `:app-legacy`、`:app-tv` 构建。
-- “2.0”指 UI 方案，不是 SDK 发版号。本文按**同一版本的仓库源码**接入，不假设存在已发布的 Compose Maven 坐标。只升级旧版 AAR、复制预览工程或只改 XML 都不够。
+- **SDK 2.0 已发布到 Maven Central**：坐标为 `io.github.706412584:orangeplayer:2.0`，橘瓣 Compose 已随核心 AAR 提供；旧版 1.x（例如 1.5.7）不包含 `getComposeUi()` 与 2.0 控制层，只升级旧版 AAR 的版本号而不迁移宿主生命周期也不够。源码接入与 Maven 接入的完整步骤见下文。
 
 ## 1. 默认装配与替换点
 
