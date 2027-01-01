@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="DemoRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:baselineAligned">false</item>
+        <item name="android:gravity">center_vertical</item>
+    </style>
+
+    <style name="DemoSection" parent="DemoRow">
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingTop">10dp</item>
+    </style>
+
+    <style name="DemoAction" parent="Widget.Material3.Button">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_margin">4dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:minHeight">52dp</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:paddingStart">4dp</item>
+        <item name="android:paddingEnd">4dp</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingBottom">8dp</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">#10111B</item>
+        <item name="backgroundTint">#F3EFE8</item>
+        <item name="rippleColor">#40FF8B50</item>
+        <item name="cornerRadius">16dp</item>
+        <item name="iconTint">#BC4010</item>
+        <item name="iconGravity">textTop</item>
+        <item name="iconSize">22dp</item>
+        <item name="iconPadding">5dp</item>
+    </style>
+
+    <style name="DemoAction.Source">
+        <item name="android:minHeight">44dp</item>
+        <item name="android:textColor">#FFFAF2</item>
+        <item name="android:textStyle">bold</item>
+        <item name="backgroundTint">#24FFFFFF</item>
+        <item name="cornerRadius">24dp</item>
+    </style>
+
+    <style name="DemoAction.Highlight">
+        <item name="backgroundTint">#FFE8D8</item>
+        <item name="android:textColor">#B53605</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+</resources>

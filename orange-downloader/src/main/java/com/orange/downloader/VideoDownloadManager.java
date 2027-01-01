@@ -57,7 +57,7 @@ public class VideoDownloadManager {
     private VideoDownloadHandler mVideoDownloadHandler;
     private List<IDownloadInfosCallback> mDownloadInfoCallbacks = new CopyOnWriteArrayList<>();
     private Map<String, VideoDownloadTask> mVideoDownloadTaskMap = new ConcurrentHashMap<>();
-    private Map<String, VideoTaskItem> mVideoItemTaskMap = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, VideoTaskItem> mVideoItemTaskMap = new ConcurrentHashMap<>();
     private final TsMergeService mTsMergeService = new TsMergeService();
     private final Set<String> mMergingTaskUrls = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
@@ -196,13 +196,25 @@ public class VideoDownloadManager {
             if (items != null) {
                 for (VideoTaskItem item : items) {
                     if (url.equals(item.getUrl())) {
-                        mVideoItemTaskMap.put(url, item);
-                        return item;
+                        // A lookup must not populate the live map ahead of HLS recovery.
+                        mVideoDownloadHandler.normalizeRestoredTaskState(item);
+                        if (mVideoDownloadHandler.shouldHandleMergeRecovery(item)) return item;
+                        VideoTaskItem live = mVideoItemTaskMap.putIfAbsent(url, item);
+                        return live != null ? live : item;
                     }
                 }
             }
         }
         return null;
+    }
+
+    /**
+     * Snapshot of the current task list (items are live, read-only to callers).
+     * Call off the UI thread: the first read also restores persisted tasks. Unlike
+     * fetchDownloadItems this does not register a listener or replay DB state on refresh.
+     */
+    public List<VideoTaskItem> getCurrentDownloadItems() {
+        return mVideoDownloadHandler.currentItems();
     }
 
     public void fetchDownloadItems(IDownloadInfosCallback callback) {
@@ -262,7 +274,7 @@ public class VideoDownloadManager {
         }
         
         taskItem.setPaused(false);
-        taskItem.setDownloadCreateTime(taskItem.getDownloadCreateTime());
+        taskItem.setErrorCode(0);
         taskItem.setTaskState(VideoTaskState.PENDING);
         LogUtils.i(DownloadConstants.TAG, "[QUEUE] Task state set to PENDING, fileHash=" + taskItem.getFileHash());
         VideoTaskItem tempTaskItem = (VideoTaskItem) taskItem.clone();
@@ -348,6 +360,14 @@ public class VideoDownloadManager {
     public void startDownload(VideoTaskItem taskItem, Map<String, String> headers) {
         if (taskItem == null || TextUtils.isEmpty(taskItem.getUrl()))
             return;
+        // Keep the task addressable during parsing, including failures before PREPARE.
+        if (taskItem.isRunningTask() || taskItem.isSuccessState()) return;
+        if (!taskItem.isPendingTask()) {
+            taskItem.setPaused(false);
+            taskItem.setTaskState(VideoTaskState.PENDING);
+        }
+        mVideoItemTaskMap.put(taskItem.getUrl(), taskItem);
+        if (headers == null) headers = TsMergeService.parseHeadersFromJson(taskItem.getRequestHeaders());
         parseVideoDownloadInfo(taskItem, headers);
     }
 
@@ -358,7 +378,9 @@ public class VideoDownloadManager {
         // 保存headers到taskItem
         taskItem.setRequestHeaders(headersToJson(headers));
         boolean taskExisted = taskItem.getDownloadCreateTime() != 0;
-        if (taskExisted) {
+        if (!taskExisted) taskItem.setDownloadCreateTime(System.currentTimeMillis());
+        // Redirect targets are not persisted. Resolve the original URL again on restart.
+        if (taskExisted && (taskItem.isHlsType() || (!TextUtils.isEmpty(taskItem.getFinalUrl()) && taskItem.getTotalSize() > 0))) {
             parseExistVideoDownloadInfo(taskItem, headers);
         } else {
             parseNetworkVideoInfo(taskItem, headers);
@@ -383,7 +405,12 @@ public class VideoDownloadManager {
         }
     }
 
+    private boolean canFinishParsing(VideoTaskItem item) {
+        return !item.isPaused() && item.isPendingTask() && mVideoItemTaskMap.get(item.getUrl()) == item;
+    }
+
     private void parseNetworkVideoInfo(final VideoTaskItem taskItem, final Map<String, String> headers) {
+        if (!canFinishParsing(taskItem)) return;
         VideoInfoParserManager.getInstance().parseVideoInfo(taskItem, new IVideoInfoListener() {
             @Override
             public void onFinalUrl(String finalUrl) {
@@ -397,6 +424,7 @@ public class VideoDownloadManager {
             @Override
             public void onBaseVideoInfoFailed(Throwable error) {
                 LogUtils.w(DownloadConstants.TAG, "onInfoFailed error=" + error);
+                if (!canFinishParsing(taskItem)) return;
                 int errorCode = DownloadExceptionUtils.getErrorCode(error);
                 taskItem.setErrorCode(errorCode);
                 taskItem.setTaskState(VideoTaskState.ERROR);
@@ -418,6 +446,7 @@ public class VideoDownloadManager {
 
             @Override
             public void onLiveM3U8Callback(VideoTaskItem info) {
+                if (!canFinishParsing(taskItem)) return;
                 LogUtils.w(DownloadConstants.TAG, "onLiveM3U8Callback cannot be cached.");
                 taskItem.setErrorCode(DownloadExceptionUtils.LIVE_M3U8_ERROR);
                 taskItem.setTaskState(VideoTaskState.ERROR);
@@ -427,6 +456,7 @@ public class VideoDownloadManager {
             @Override
             public void onM3U8InfoFailed(Throwable error) {
                 LogUtils.w(DownloadConstants.TAG, "onM3U8InfoFailed : " + error);
+                if (!canFinishParsing(taskItem)) return;
                 int errorCode = DownloadExceptionUtils.getErrorCode(error);
                 taskItem.setErrorCode(errorCode);
                 taskItem.setTaskState(VideoTaskState.ERROR);
@@ -438,8 +468,8 @@ public class VideoDownloadManager {
     private void startM3U8VideoDownloadTask(final VideoTaskItem taskItem, M3U8 m3u8, Map<String, String> headers) {
         LogUtils.i(DownloadConstants.TAG, "[M3U8] startM3U8VideoDownloadTask called, url=" + taskItem.getUrl());
         LogUtils.i(DownloadConstants.TAG, "[M3U8] saveDir=" + taskItem.getSaveDir() + ", fileHash=" + taskItem.getFileHash() + ", filePath=" + taskItem.getFilePath());
+        if (!canFinishParsing(taskItem)) return;
         taskItem.setTaskState(VideoTaskState.PREPARE);
-        mVideoItemTaskMap.put(taskItem.getUrl(), taskItem);
         VideoTaskItem tempTaskItem = (VideoTaskItem) taskItem.clone();
         mVideoDownloadHandler.obtainMessage(DownloadConstants.MSG_DOWNLOAD_PREPARE, tempTaskItem).sendToTarget();
         synchronized (mQueueLock) {
@@ -465,8 +495,8 @@ public class VideoDownloadManager {
     private void startBaseVideoDownloadTask(VideoTaskItem taskItem, Map<String, String> headers) {
         LogUtils.i(DownloadConstants.TAG, "[BASE] startBaseVideoDownloadTask called, url=" + taskItem.getUrl());
         LogUtils.i(DownloadConstants.TAG, "[BASE] mimeType=" + taskItem.getMimeType() + ", fileHash=" + taskItem.getFileHash());
+        if (!canFinishParsing(taskItem)) return;
         taskItem.setTaskState(VideoTaskState.PREPARE);
-        mVideoItemTaskMap.put(taskItem.getUrl(), taskItem);
         VideoTaskItem tempTaskItem = (VideoTaskItem) taskItem.clone();
         mVideoDownloadHandler.obtainMessage(DownloadConstants.MSG_DOWNLOAD_PREPARE, tempTaskItem).sendToTarget();
         synchronized (mQueueLock) {
@@ -578,7 +608,8 @@ public class VideoDownloadManager {
                         if (taskItem.isHlsType()) {
                             taskItem.setFilePath(taskItem.getSaveDir() + File.separator + taskItem.getFileHash() + "_" + VideoDownloadUtils.LOCAL_M3U8);
                             taskItem.setFileName(taskItem.getFileHash() + "_" + VideoDownloadUtils.LOCAL_M3U8);
-                        } else {
+                        } else if (TextUtils.isEmpty(taskItem.getFilePath())) {
+                            // BaseVideoDownloadTask already recorded the actual (possibly renamed) file.
                             String extension = getFileExtensionFromMimeType(taskItem.getMimeType());
                             taskItem.setFilePath(taskItem.getSaveDir() + File.separator + taskItem.getFileHash() + extension);
                             taskItem.setFileName(taskItem.getFileHash() + extension);
@@ -675,7 +706,12 @@ public class VideoDownloadManager {
         }
         String url = taskItem.getUrl();
         VideoDownloadTask task = mVideoDownloadTaskMap.get(url);
-        if (task != null) {
+        if (taskItem.isPendingTask() && !mMergingTaskUrls.contains(url)) {
+            // While parsing or waiting for a slot, a previous worker may already be stopped.
+            taskItem.setPaused(true);
+            taskItem.setTaskState(VideoTaskState.PAUSE);
+            mVideoDownloadHandler.obtainMessage(DownloadConstants.MSG_DOWNLOAD_PAUSE, taskItem).sendToTarget();
+        } else if (task != null) {
             task.pauseDownload();
         }
     }
@@ -702,6 +738,7 @@ public class VideoDownloadManager {
                 if (mVideoDownloadTaskMap.containsKey(taskItem.getUrl())) {
                     mVideoDownloadTaskMap.remove(taskItem.getUrl());
                 }
+                mVideoItemTaskMap.remove(taskItem.getUrl());
                 taskItem.reset();
                 mVideoDownloadHandler.obtainMessage(DownloadConstants.MSG_DOWNLOAD_DEFAULT, taskItem).sendToTarget();
             } catch (Exception e) {
@@ -711,11 +748,8 @@ public class VideoDownloadManager {
     }
 
     public void deleteVideoTask(String videoUrl, boolean shouldDeleteSourceFile) {
-        if (mVideoItemTaskMap.containsKey(videoUrl)) {
-            VideoTaskItem taskItem = mVideoItemTaskMap.get(videoUrl);
-            deleteVideoTask(taskItem, shouldDeleteSourceFile);
-            mVideoItemTaskMap.remove(videoUrl);
-        }
+        VideoTaskItem taskItem = mVideoItemTaskMap.get(videoUrl);
+        if (taskItem != null) deleteVideoTask(taskItem, shouldDeleteSourceFile);
     }
 
     public void deleteVideoTasks(List<String> urlList, boolean shouldDeleteSourceFile) {
@@ -772,53 +806,75 @@ public class VideoDownloadManager {
             }
         }
 
+        private boolean restored;
+
+        private synchronized List<VideoTaskItem> currentItems() {
+            if (!restored) readSavedItems();
+            return new ArrayList<>(mVideoItemTaskMap.values());
+        }
+
         private void dispatchDownloadInfos() {
             WorkerThreadHandler.submitRunnableTask(() -> {
-                List<VideoTaskItem> taskItems = mVideoDatabaseHelper.getDownloadInfos();
-                for (VideoTaskItem taskItem : taskItems) {
+                List<VideoTaskItem> taskItems = readSavedItems();
+                for (IDownloadInfosCallback callback : mDownloadInfoCallbacks) {
+                    callback.onDownloadInfos(taskItems);
+                }
+            });
+        }
+
+        private synchronized List<VideoTaskItem> readSavedItems() {
+            List<VideoTaskItem> saved = mVideoDatabaseHelper.getDownloadInfos();
+            if (saved == null) throw new IllegalStateException("Download database unavailable");
+            // Keep fetchDownloadItems in database order, without replacing live downloads.
+            List<VideoTaskItem> items = new ArrayList<>(saved.size());
+            for (VideoTaskItem taskItem : saved) {
+                String url = taskItem.getUrl();
+                if (TextUtils.isEmpty(url)) continue;
+                VideoTaskItem live = mVideoItemTaskMap.get(url);
+                if (live == null) {
                     if (isTransientCleanedM3U8Task(taskItem)) {
                         LogUtils.w(DownloadConstants.TAG, "[MERGE] skip transient cleaned m3u8 task. url=" + taskItem.getUrl());
                         mVideoDatabaseHelper.deleteDownloadItemByUrl(taskItem);
                         continue;
                     }
-                    if (shouldHandleMergeRecovery(taskItem)) {
-                        if (hasValidMergedOutput(taskItem)) {
-                            taskItem.setTaskState(VideoTaskState.SUCCESS);
-                            taskItem.setIsCompleted(true);
-                            taskItem.setPercent(100f);
-                            mVideoItemTaskMap.put(taskItem.getUrl(), taskItem);
-                            continue;
-                        }
-                        if (!hasMergeSource(taskItem)) {
-                            taskItem.setIsCompleted(false);
-                            if (isMergeReadyPercent(taskItem)) {
-                                taskItem.setErrorCode(TsMergeService.MERGE_ERROR_SOURCE_NOT_FOUND);
-                                taskItem.setTaskState(VideoTaskState.ERROR);
-                            } else {
-                                taskItem.setTaskState(VideoTaskState.PAUSE);
-                                taskItem.setPaused(true);
-                                taskItem.setErrorCode(0);
-                            }
-                            LogUtils.w(DownloadConstants.TAG, "[MERGE] restore task without output. url=" + taskItem.getUrl() + ", filePath=" + taskItem.getFilePath() + ", percent=" + taskItem.getPercent());
-                            mVideoItemTaskMap.put(taskItem.getUrl(), taskItem);
-                            markDownloadFinishEvent(taskItem);
-                            continue;
-                        }
-                        taskItem.setIsCompleted(false);
-                        LogUtils.i(DownloadConstants.TAG, "[MERGE] restore task needs merge retry. url=" + taskItem.getUrl() + ", saveDir=" + taskItem.getSaveDir());
-                        doMergeTs(taskItem, taskItem1 -> {
-                            mVideoItemTaskMap.put(taskItem1.getUrl(), taskItem1);
-                            markDownloadFinishEvent(taskItem1);
-                        });
-                    } else {
-                        normalizeRestoredTaskState(taskItem);
-                        mVideoItemTaskMap.put(taskItem.getUrl(), taskItem);
+                    normalizeRestoredTaskState(taskItem);
+                    live = mVideoItemTaskMap.putIfAbsent(url, taskItem);
+                    if (live == null) {
+                        live = taskItem;
+                        if (shouldHandleMergeRecovery(taskItem)) restoreMerge(taskItem);
                     }
                 }
+                items.add(live);
+            }
+            restored = true;
+            return items;
+        }
 
-                for (IDownloadInfosCallback callback : mDownloadInfoCallbacks) {
-                    callback.onDownloadInfos(taskItems);
+        private void restoreMerge(VideoTaskItem taskItem) {
+            if (hasValidMergedOutput(taskItem)) {
+                taskItem.setTaskState(VideoTaskState.SUCCESS);
+                taskItem.setIsCompleted(true);
+                taskItem.setPercent(100f);
+                return;
+            }
+            taskItem.setIsCompleted(false);
+            if (!hasMergeSource(taskItem)) {
+                if (isMergeReadyPercent(taskItem)) {
+                    taskItem.setErrorCode(TsMergeService.MERGE_ERROR_SOURCE_NOT_FOUND);
+                    taskItem.setTaskState(VideoTaskState.ERROR);
+                } else {
+                    taskItem.setTaskState(VideoTaskState.PAUSE);
+                    taskItem.setPaused(true);
+                    taskItem.setErrorCode(0);
                 }
+                markDownloadFinishEvent(taskItem);
+                return;
+            }
+            taskItem.setPercent(99.9f);
+            taskItem.setPaused(false);
+            taskItem.setTaskState(VideoTaskState.PREPARE);
+            doMergeTs(taskItem, merged -> {
+                if (mVideoItemTaskMap.get(taskItem.getUrl()) == taskItem) markDownloadFinishEvent(merged);
             });
         }
 
@@ -856,7 +912,7 @@ public class VideoDownloadManager {
                 return;
             }
             int state = taskItem.getTaskState();
-            if (state == VideoTaskState.DOWNLOADING || state == VideoTaskState.START || state == VideoTaskState.PREPARE) {
+            if (taskItem.isPendingTask() || state == VideoTaskState.DOWNLOADING || state == VideoTaskState.START) {
                 taskItem.setTaskState(VideoTaskState.PAUSE);
                 taskItem.setPaused(true);
                 return;
@@ -973,6 +1029,10 @@ public class VideoDownloadManager {
     }
 
     private void handleOnDownloadPause(VideoTaskItem taskItem) {
+        // Flush the last partial second; a removed task must not be inserted again.
+        if (taskItem.isPaused() && mVideoItemTaskMap.get(taskItem.getUrl()) == taskItem) {
+            mVideoDatabaseHelper.markDownloadInfoPauseEvent(taskItem);
+        }
         mGlobalDownloadListener.onDownloadPause(taskItem);
         removeDownloadQueue(taskItem);
         updateForegroundService();

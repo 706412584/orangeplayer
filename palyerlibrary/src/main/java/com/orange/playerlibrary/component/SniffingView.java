@@ -188,7 +188,26 @@ public class SniffingView extends FrameLayout implements IControlComponent {
     /**
      * 显示嗅探视图
      */
+    private com.orange.player.compose.CitrusPlayer composeUi() {
+        if (mControlWrapper instanceof OrangeVideoController) {
+            com.orange.playerlibrary.OrangevideoView video = ((OrangeVideoController) mControlWrapper).getVideoView();
+            return video == null ? null : video.getComposeUi();
+        }
+        return null;
+    }
+
+    public java.util.List<VideoSniffing.VideoInfo> getResults() { return new ArrayList<>(mVideoList); }
+    public void selectResult(VideoSniffing.VideoInfo info) {
+        if (mOnVideoSelectedListener != null) mOnVideoSelectedListener.onVideoSelected(info);
+        hide();
+    }
+    public void deleteResult(VideoSniffing.VideoInfo info) {
+        mVideoList.remove(info); mAdapter.notifyDataSetChanged(); updateEmptyView();
+    }
+
     public void show() {
+        com.orange.player.compose.CitrusPlayer ui = composeUi();
+        if (ui != null) { setVisibility(GONE); ui.showSniffingPanel(); return; }
         setVisibility(VISIBLE);
         bringToFront();
     }
@@ -197,6 +216,8 @@ public class SniffingView extends FrameLayout implements IControlComponent {
      * 隐藏嗅探视图
      */
     public void hide() {
+        com.orange.player.compose.CitrusPlayer ui = composeUi();
+        if (ui != null) ui.hideSniffingPanel();
         setVisibility(GONE);
     }
 
@@ -204,6 +225,8 @@ public class SniffingView extends FrameLayout implements IControlComponent {
      * 是否正在显示
      */
     public boolean isShowing() {
+        com.orange.player.compose.CitrusPlayer ui = composeUi();
+        if (ui != null) return ui.isSniffingPanelShowing();
         return getVisibility() == VISIBLE;
     }
 
@@ -298,7 +321,7 @@ public class SniffingView extends FrameLayout implements IControlComponent {
      *
      * @param videoInfo 嗅探结果
      */
-    private void startDownload(VideoSniffing.VideoInfo videoInfo) {
+    public void startDownload(VideoSniffing.VideoInfo videoInfo) {
         if (videoInfo == null || videoInfo.url == null || videoInfo.url.isEmpty()) {
             return;
         }
@@ -341,7 +364,7 @@ public class SniffingView extends FrameLayout implements IControlComponent {
      * {@code addSourceBuffer} 之前完成，页面已初始化过就包不住了。
      * 这里直接给出提示，不假装能对已加载的页面生效。
      */
-    private void toggleRecording() {
+    public void toggleRecording() {
         Context ctx = getContext();
         if (ctx == null) {
             return;

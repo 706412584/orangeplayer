@@ -32,9 +32,17 @@ public class DownloadProgressDialog {
     private Handler mHandler;
     private int mCurrentProgress = 0;
 
+    private com.orange.player.compose.CitrusTaskProgress mCompose;
+
     public DownloadProgressDialog(Context context) {
         mHandler = new Handler(Looper.getMainLooper());
         createDialog(context);
+    }
+
+    public DownloadProgressDialog(Context context, com.orange.player.compose.CitrusPlayer player) {
+        mHandler = new Handler(Looper.getMainLooper());
+        if (player != null) mCompose = player.createTaskProgress();
+        else createDialog(context);
     }
 
     private void createDialog(Context context) {
@@ -70,6 +78,10 @@ public class DownloadProgressDialog {
      * @param onCancel 取消回调；取消只关 UI，后台任务仍会跑完（调用方自行决定语义）
      */
     public void setCancelable(boolean cancelable, DialogInterface.OnCancelListener onCancel) {
+        if (mCompose != null) {
+            mCompose.setCancelable(cancelable, onCancel == null ? null : () -> onCancel.onCancel(null));
+            return;
+        }
         if (mDialog == null) {
             return;
         }
@@ -85,6 +97,7 @@ public class DownloadProgressDialog {
     }
 
     public void showWithRealProgress(String title, String hint) {
+        if (mCompose != null) { mCompose.show(title, hint); return; }
         if (mDialog == null || mDialog.isShowing()) {
             return;
         }
@@ -100,6 +113,7 @@ public class DownloadProgressDialog {
      */
     public void setProgress(int progress) {
         mCurrentProgress = progress;
+        if (mCompose != null) { mCompose.setProgress(progress, null); return; }
         updateProgress(progress);
     }
 
@@ -112,6 +126,7 @@ public class DownloadProgressDialog {
      * 设置进度和状态文字
      */
     public void setProgress(int progress, String status) {
+        if (mCompose != null) { mCurrentProgress = progress; mCompose.setProgress(progress, status); return; }
         setProgress(progress);
         if (mHintText != null && status != null) {
             mHandler.post(() -> mHintText.setText(status));
@@ -138,6 +153,7 @@ public class DownloadProgressDialog {
 
     /** 完成并指定提示语（非下载场景，如字幕生成/翻译） */
     public void complete(String hint) {
+        if (mCompose != null) { mCompose.complete(hint); return; }
         mHandler.post(() -> {
             updateProgress(100);
             if (mHintText != null) mHintText.setText(hint);
@@ -162,6 +178,7 @@ public class DownloadProgressDialog {
 
     /** 失败并指定标题（非下载场景） */
     public void fail(String title, String error) {
+        if (mCompose != null) { mCompose.fail(title, error); return; }
         mHandler.post(() -> {
             if (mTitleText != null) mTitleText.setText(title);
             if (mProgressText != null) mProgressText.setText("!");
@@ -187,6 +204,7 @@ public class DownloadProgressDialog {
      * 关闭对话框
      */
     public void dismiss() {
+        if (mCompose != null) { mCompose.dismiss(); return; }
         if (mDialog != null && mDialog.isShowing()) {
             try {
                 mDialog.dismiss();
@@ -197,6 +215,7 @@ public class DownloadProgressDialog {
     }
 
     public boolean isShowing() {
+        if (mCompose != null) return mCompose.isShowing();
         return mDialog != null && mDialog.isShowing();
     }
 }

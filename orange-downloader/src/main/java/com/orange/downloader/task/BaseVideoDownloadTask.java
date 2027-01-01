@@ -48,7 +48,8 @@ public class BaseVideoDownloadTask extends VideoDownloadTask {
                 THREAD_COUNT, THREAD_COUNT, 0L, TimeUnit.MILLISECONDS,
                 new LinkedBlockingQueue<>(), Executors.defaultThreadFactory(),
                 new ThreadPoolExecutor.DiscardOldestPolicy());
-        mDownloadExecutor.execute(() -> {
+        ThreadPoolExecutor executor = mDownloadExecutor;
+        executor.execute(() -> {
             File videoFile;
             try {
                 videoFile = new File(mSaveDir, mSaveName + VideoDownloadUtils.VIDEO_SUFFIX);
@@ -59,20 +60,35 @@ public class BaseVideoDownloadTask extends VideoDownloadTask {
                     mCurrentCachedSize = videoFile.length();
                 }
             } catch (Exception e) {
-                LogUtils.w(DownloadConstants.TAG, "BaseDownloadTask createNewFile failed, exception=" + e.getMessage());
+                if (!executor.isShutdown()) notifyDownloadError(e);
                 return;
             }
 
             InputStream inputStream = null;
             RandomAccessFile randomAccessFile = null;
             try {
-                inputStream = getResponseBody(mFinalUrl, mCurrentCachedSize, mTotalLength);
+                if (executor.isShutdown()) return;
+                long offset = mCurrentCachedSize;
+                if (offset == mTotalLength && offset > 0) {
+                    notifyDownloadFinish();
+                    return;
+                }
+                HttpURLConnection connection = openRange(offset);
+                inputStream = connection.getInputStream();
+                if (executor.isShutdown()) return;
+                // If Range was ignored, writing the full response at the offset corrupts the file.
+                if (offset > 0 && connection.getResponseCode() == HttpURLConnection.HTTP_OK) {
+                    mCurrentCachedSize = 0;
+                }
+                mLastCachedSize = mCurrentCachedSize;
+                mLastInvokeTime = android.os.SystemClock.elapsedRealtime();
+                mSpeed = 0f;
                 byte[] buf = new byte[BUFFER_SIZE];
-
                 randomAccessFile = new RandomAccessFile(videoFile.getAbsolutePath(), "rw");
                 randomAccessFile.seek(mCurrentCachedSize);
                 int readLength;
                 while ((readLength = inputStream.read(buf)) != -1) {
+                    if (executor.isShutdown()) return;
                     if (mCurrentCachedSize + readLength > mTotalLength) {
                         randomAccessFile.write(buf, 0, (int) (mTotalLength - mCurrentCachedSize));
                         mCurrentCachedSize = mTotalLength;
@@ -81,8 +97,11 @@ public class BaseVideoDownloadTask extends VideoDownloadTask {
                         mCurrentCachedSize += readLength;
                     }
                     notifyDownloadProgress();
+                    if (mDownloadFinished) break;
                 }
+                if (!mDownloadFinished && !executor.isShutdown()) throw new IOException("Incomplete video response");
             } catch (Exception e) {
+                if (executor.isShutdown()) return; // Pause may interrupt a blocked read after resume.
                 LogUtils.w(DownloadConstants.TAG, "FAILED, exception=" + e.getMessage());
                 e.printStackTrace();
                 notifyDownloadError(e);
@@ -114,14 +133,16 @@ public class BaseVideoDownloadTask extends VideoDownloadTask {
         } else {
             float percent = mCurrentCachedSize * 1.0f * 100 / mTotalLength;
             if (!VideoDownloadUtils.isFloatEqual(percent, mPercent)) {
-                long nowTime = System.currentTimeMillis();
-                if (mCurrentCachedSize > mLastCachedSize && nowTime > mLastInvokeTime) {
-                    mSpeed = (mCurrentCachedSize - mLastCachedSize) * 1000 * 1.0f / (nowTime - mLastInvokeTime);
+                // One network packet can produce several reads in the same millisecond.
+                long nowTime = android.os.SystemClock.elapsedRealtime();
+                long elapsed = nowTime - mLastInvokeTime;
+                if (elapsed >= 500) {
+                    mSpeed = (mCurrentCachedSize - mLastCachedSize) * 1000f / elapsed;
+                    mLastInvokeTime = nowTime;
+                    mLastCachedSize = mCurrentCachedSize;
                 }
                 mDownloadTaskListener.onTaskProgress(percent, mCurrentCachedSize, mTotalLength, mSpeed);
                 mPercent = percent;
-                mLastInvokeTime = nowTime;
-                mLastCachedSize = mCurrentCachedSize;
             }
         }
     }
@@ -210,14 +231,10 @@ public class BaseVideoDownloadTask extends VideoDownloadTask {
         return ".mp4";
     }
 
-    private InputStream getResponseBody(String url, long start, long end) throws IOException {
-        if (end == mTotalLength) {
-            mHeaders.put("Range", "bytes=" + start + "-");
-        } else {
-            mHeaders.put("Range", "bytes=" + start + "-" + end);
-        }
-        HttpURLConnection connection = HttpUtils.getConnection(url, mHeaders, VideoDownloadUtils.getDownloadConfig().shouldIgnoreCertErrors());
-        return connection.getInputStream();
+    private HttpURLConnection openRange(long start) throws IOException {
+        Map<String, String> headers = new HashMap<>(mHeaders);
+        headers.put("Range", "bytes=" + start + "-");
+        return HttpUtils.getConnection(mFinalUrl, headers, VideoDownloadUtils.getDownloadConfig().shouldIgnoreCertErrors());
     }
 
 }

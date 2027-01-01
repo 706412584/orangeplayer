@@ -533,7 +533,7 @@ public class TsMergeService {
     /**
      * 从 JSON 字符串解析 headers
      */
-    private Map<String, String> parseHeadersFromJson(String json) {
+    public static Map<String, String> parseHeadersFromJson(String json) {
         if (TextUtils.isEmpty(json)) {
             return null;
         }

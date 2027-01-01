@@ -90,7 +90,8 @@ internal fun SettingsPanel(p: CitrusPlayer, page: Page) = with(p) {
             Setting(Subtitles, "字幕设置", if (events.areSubtitlesVisible()) "已开启" else "已关闭") { open(Page.Subtitles) }
             Setting(Speed, "长按倍速", "${prefs.longPressSpeed}×") { open(Page.Boost) }
             Setting(Timer, "定时关闭") { native(TIMER) }
-            Setting(Trim, "片头片尾") { closePanels(); events.showSkipDialog() }
+            Setting(Trim, "片头片尾") { open(Page.Skip) }
+            Setting(Download, "下载管理") { showDownloadManager() }
             val audio = remember { video.context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
             val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
             var volume by remember { mutableIntStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC)) }
@@ -169,18 +170,72 @@ internal fun SettingsPanel(p: CitrusPlayer, page: Page) = with(p) {
             Section("画质增强")
             when (video.currentPlayerEngine) {
                 ENGINE_ALI -> Label("阿里云内核暂不支持画质增强", ink = muted)
-                ENGINE_MPV -> Setting(Enhance, "MPV 超分", prefs.mpvVideoFilter) { native(VIDEO_FILTER) }
                 else -> {
+                    val mpv = video.currentPlayerEngine == ENGINE_MPV
                     val filters = listOf(FILTER_OFF, FILTER_SHARPEN, FILTER_VIVID, FILTER_BLACK_WHITE, FILTER_SEPIA)
-                    var filter by remember { mutableStateOf(prefs.videoFilter) }
+                    var filter by remember(mpv) { mutableStateOf(if (mpv) prefs.mpvVideoFilter else prefs.videoFilter) }
                     Choices(filters, filters.indexOf(filter), fullscreen) {
-                        filter = filters[it]; prefs.videoFilter = filter; video.applyVideoFilter(filter)
+                        if (mpv) {
+                            video.applyMpvEnhancement(filters[it]); filter = prefs.mpvVideoFilter
+                        } else {
+                            filter = filters[it]; prefs.videoFilter = filter; video.applyVideoFilter(filter)
+                        }
+                    }
+                    if (mpv) Option(FILTER_ANIME4K_SUPER, "使用 MPV 着色器增强画面", filter == FILTER_ANIME4K_SUPER) {
+                        video.applyMpvEnhancement(if (it) FILTER_ANIME4K_SUPER else FILTER_OFF)
+                        filter = prefs.mpvVideoFilter
                     }
                 }
             }
             DisplayOptions(p)
         }
         else -> Unit
+    }
+}
+
+@Composable
+internal fun TimerPanel(p: CitrusPlayer) = with(p) {
+    var remaining by remember { mutableLongStateOf(events.timerRemainingMs) }
+    LaunchedEffect(events) {
+        while (remaining > 0) {
+            kotlinx.coroutines.delay(500)
+            remaining = events.timerRemainingMs
+        }
+    }
+    if (remaining > 0) {
+        Section("距离关闭还有")
+        Label(clock(remaining), 34, accent, Bold)
+        ActionButton("取消定时") { events.cancelTimer(); handleBack() }
+    } else {
+        Section("到时暂停播放并关闭当前页面")
+        for (minutes in listOf(30, 60, 90, 120)) {
+            Setting(Timer, "$minutes 分钟") {
+                events.startTimer(minutes * 60_000L)
+                message("将在 $minutes 分钟后关闭")
+                handleBack()
+            }
+        }
+    }
+}
+
+@Composable
+internal fun SkipPanel(p: CitrusPlayer) = with(p) {
+    for (intro in listOf(true, false)) {
+        val name = if (intro) "跳过片头" else "跳过片尾"
+        var seconds by remember(events, source) { mutableIntStateOf(events.getSkipTimeMs(intro) / 1000) }
+        var preview by remember { mutableStateOf<Int?>(null) }
+        val shown = preview ?: seconds
+        Section("$name  ·  " + if (shown == 0) "关闭" else clock(shown * 1000L))
+        Track(name, seconds / 180f, Modifier.fillMaxWidth().padding(horizontal = 10.dp), light = !fullscreen,
+            onPreview = { preview = it?.let { f -> (f * 180).roundToInt() } }) {
+            seconds = (it * 180).roundToInt()
+            events.setSkipTimeMs(intro, seconds * 1000)
+        }
+        val options = listOf(0, 30, 60, 90, 120, 180)
+        Choices(options.map { if (it == 0) "关" else "${it}s" }, options.indexOf(seconds), fullscreen) {
+            seconds = options[it]
+            events.setSkipTimeMs(intro, seconds * 1000)
+        }
     }
 }
 

@@ -171,13 +171,44 @@ if (controller != null) {
 
 ### 全屏、字幕和扩展
 
-- **双控制栏或重复起播**：检查是否保留了 `addDefaultControlComponent()`、第二个 controller 或第二个播放器。主动切屏只用 `video.getFullscreenHelper().request(...)`，目标为 `FullscreenMode.NORMAL`、`PORTRAIT_FULLSCREEN` 或 `LANDSCAPE_FULLSCREEN`。不要在旋转时重新 `setUp()`、替换 Surface 或手动搬移 Compose 覆盖层。参见[全屏设计](features/FULLSCREEN_REARCHITECTURE.md)。
+- **双控制栏或重复起播**：检查是否手动添加了第二层控件、第二个 controller 或第二个播放器。`addDefaultControlComponent()` 在此分支不再创建旧控制栏。主动切屏只用 `video.getFullscreenHelper().request(...)`，目标为 `FullscreenMode.NORMAL`、`PORTRAIT_FULLSCREEN` 或 `LANDSCAPE_FULLSCREEN`。不要在旋转时重新 `setUp()`、替换 Surface 或手动搬移 Compose 覆盖层。参见[全屏设计](features/FULLSCREEN_REARCHITECTURE.md)。
 - **字幕开关与画面不一致**：开关走 `VideoEventManager.setSubtitlesVisible()`，不要只改偏好或隐藏文本 View。用户主动加载文本字幕成功后会打开显示；自动恢复应尊重关闭状态。换集后旧请求的成功、失败回调都应失效，避免旧字幕或失败提示落到新视频上。
 - **同步单位**：`applySubtitleDelay(long)` 用毫秒，正值延后，UI 每步 500 ms；`applyAudioDelay(long)` 仅 MPV 可调，每步 100 ms，以返回值判断是否生效。调整字幕时间不要 seek 视频。
 - **扩展显示未安装**：按[示例 Application](../app/src/main/java/com/orange/player/OrangeApplication.java) 在 `onCreate()` 调用 `NativeLibManager.install(this)`，并确认 Manifest 使用该 Application。它加载已有组件，不会自动下载。UI 不能补齐宿主缺少的 Java 依赖、ABI 或离线模型。
 - **扩展安装与切核**：以 [NativeLibManager](../palyerlibrary/src/main/java/com/orange/playerlibrary/tool/NativeLibManager.java) 的 `installSource()`、`getDownloadState()` 为准。内置包不可删，下载包删除前需确认；下载完成不等于当前进程已加载。不要在重开面板时覆盖切核下载回调。切核用 `selectEngine()`，解码用 `selectDecodeMode()`，不要先写偏好假定成功。
 
-投屏、定时、弹幕设置、片头片尾和部分 ASR/OCR/AI 二级流程仍调用原生业务。迁移时保留对应资源、权限和回调，不要因主界面改为 Compose 就批量删除旧 XML。
+### 视频下载和任务管理
+
+标准屏「下载」、全屏「播放设置 → 下载」和 Demo「测试台 → 工具 → 下载视频」共用 [DownloadPanel](../palyerlibrary/src/main/java/com/orange/player/compose/DownloadPanel.kt)。任务管理也可从「播放设置 → 下载管理」独立打开，和安装内核、模型的「扩展包管理」不是同一个入口。
+
+```java
+// 宿主下载按钮：尊重下载开关和 setOnDownloadClickListener()。已注册监听时由宿主处理。
+video.getVideoController().getVideoEventManager().performControlAction(
+        com.orange.playerlibrary.VideoEventManager.ControlAction.DOWNLOAD);
+```
+
+```java
+// 宿主任务列表按钮：直接查看内置任务；不是发起下载。
+if (video.getComposeUi() != null) video.getComposeUi().showDownloadManager();
+```
+
+- 内置面板按原始 HTTP(S) 地址去重，携带对应播放源的请求头。默认只勾选可下载的当前源；当前为本地文件时，仍可选择列表中的网络视频。已有任务在管理页继续或重试。
+- 任务列表在面板显示期间读取下载器状态，不用 `setGlobalDownloadListener()` 替换宿主的监听。自定义加载器和外部下载回调的任务不会自动导入内置列表。关闭面板不会暂停任务。
+- 从测试台进入子面板时，返回键逐级退回测试台；右上角关闭按钮直接返回播放页。测试台属于 `:app`，不传 `tools` 就不会出现该入口。
+
+### 界面迁移范围与保留边界
+
+| 入口 | 当前界面与迁移边界 |
+| --- | --- |
+| 播放控制、选集、倍速、画面、定时关闭、片头片尾、字幕首页、扩展包、视频下载与管理 | 默认走橘瓣 Compose。MPV 滤镜和 Anime4K 在画面设置中选择；直接调用 `VIDEO_FILTER` 也进入同一画面设置页。 |
+| 发弹幕、弹幕设置 | Compose 输入、颜色选择及字号、速度、不透明度调节，复用原弹幕业务。 |
+| 语音生成字幕、OCR、AI 翻译 | 设置、引擎/语言/模型选择、OCR 语言包、扫描区域编辑均为 Compose；语音模型支持暂停/续传，任务确认和下载/翻译进度使用 Compose 任务层。ASR 后台识别以可点击状态条显示，不再使用旧悬浮圆环。没有组件或模型时明确提示，不模拟进度。 |
+| 网页嗅探、切核补装 | Compose 嗅探结果、录制入口、补装确认和任务提示，继续调用原嗅探与下载业务。`SniffingView` 保留为业务桥接与旧路径回退，并非移除了 WebView 嗅探实现。 |
+| 投屏 | Compose 设备搜索、选择、播放/暂停/停止及进度控制；使用宿主可选 DLNA 库解析设备和发送控制请求。搜索 socket 由当前任务持有，离页停止搜索；关闭面板不停止电视播放。暂不提供本地文件的 HTTP 服务。 |
+| Demo 与系统界面 | 播放历史、更多测试已改为 Compose，返回可回到测试台。测试台本身仍是宿主的 Material View 布局；系统权限窗和文件选择器保留系统流程。 |
+| 旧接口回退 | 核心仍有无 Compose 实例时的原生回退代码。宿主若自行 `new DownloadProgressDialog(context)`，不会自动接管；传入 `video.getComposeUi()` 的构造重载才委派 Compose 任务层。 |
+
+核查调用路径见 [Playback.kt](../palyerlibrary/src/main/java/com/orange/player/compose/Playback.kt)、[SubtitlePanel.kt](../palyerlibrary/src/main/java/com/orange/player/compose/SubtitlePanel.kt) 和 [VideoEventManager.java](../palyerlibrary/src/main/java/com/orange/playerlibrary/VideoEventManager.java)。迁移时保留这些流程需要的资源、权限和回调。
 
 ## 5. 验收与回退
 
@@ -185,10 +216,10 @@ if (controller != null) {
 
 ```powershell
 .\gradlew.bat :app:assembleDebug
-.\gradlew.bat :palyerlibrary:testDebugUnitTest --tests '*PlaybackTest' --tests '*Episode*Test' --tests '*SubtitleDelayTest' --tests '*NativeLibManagerTest'
+.\gradlew.bat :palyerlibrary:testDebugUnitTest --tests '*PlaybackTest' --tests '*Episode*Test' --tests '*SubtitleDelayTest' --tests '*NativeLibManagerTest' --tests '*DownloadTasksTest'
 ```
 
-用 `app/build/outputs/apk/debug/app-debug.apk` 验收真实主播放页，而不是 `experiments/compose-ui-v2` 预览。建议按以下顺序检查：
+首次构建先准备 [Demo 构建依赖](../README.md#demo)。用 `app/build/outputs/apk/debug/app-debug.apk` 验收实际播放页，建议按以下顺序检查：
 
 - [ ] 首次进入只有一套控制栏；播放、暂停、拖动、倍速与长按恢复正常。
 - [ ] 暂停后依次切到竖屏全屏、横屏全屏、打开设置、逐级返回；同一画面和时间点不变，正常切屏不重复触发 `onPrepared`。
@@ -196,9 +227,21 @@ if (controller != null) {
 - [ ] 加载 SRT，调字号和延迟，关闭后重开；让旧字幕请求延迟返回再换集，确认不会串集，当前源的错误仍有提示。
 - [ ] 检查扩展来源、下载中关闭再打开面板、安装后重启读回；不要用删除已有组件或清应用数据代替验证。
 
-黑鲨 SKW-A0（Android 10、arm64）已验证上述主要点播路径、网络 SRT 和 FFmpeg 按需安装。MPV 实际切核及音频同步、本地文件选择、扩展删除、模型下载和翻译仍需按目标宿主单独验收。
+- [ ] 播放页和测试台分别进入下载，检查多选、取消全选和逐级返回。只用自有样片测试下载，暂停后冷启动核对进度，续传完成后断开样片服务再播放；删除确认可点取消验证。
+- [ ] 在横屏和竖屏分别打开下载、字幕和设置，确认进度与当前播放源不因切换面板而改变。
 
-**回退到旧 UI**：以页面为单位恢复原布局与 `OrangevideoView`，移除 `CitrusPlayer` 绑定及对应返回、PiP、工具区和销毁调用，恢复该页原有的 XML 控制器初始化。确认宿主没有其他页面使用新 UI 后再移除模块依赖。保留核心播放逻辑、用户偏好和已下载组件，无需卸载或清数据。
+黑鲨 SKW-A0（Android 10、arm64）实测覆盖主要播放路径、网络 SRT、FFmpeg 按需安装和 MP4 暂停、重启续传与本地回放。
+
+本轮二级界面迁移补测：
+
+- 弹幕输入与发送、语音缺组件提示、AI 翻译引擎选项、OCR 语言包列表、扫描框拖动/重置/保存、历史列表及诊断页返回测试台已检查。扫描框编辑时不展示普通播放控件和可操作选集。
+- 缺失的官方 OCR 扩展实际下载约 2.8 MB，完成解压并成功加载，扩展列表由 2/8 变为 3/8；未删除原有组件。没有下载 OCR 语言包、语音或翻译大模型，也没有调用付费翻译。
+- 投屏搜索、无设备提示、快速重搜和离页重入无新增崩溃。未发现电视，远端发现、播放、暂停和进度同步仍未验收；不能据此宣称完整投屏通过。
+- `:app:assembleDebug` 成功；Compose 聚焦单测 9 项通过。核心全量单测 463 项中 460 项通过、3 项失败，均为 `LoadingStateHelperTest.calculateSpeed_*` 在普通 JVM 中触发 `MediaHandler.getLooper() == null`。未证明干净基线是否同样失败，本轮未修改该路径，也没有将全量结果记为通过。
+
+批量并发、HLS 合并、实际删除、MPV 切核及音频同步、系统文件选择、真实网页嗅探/录制、PiP 下任务显示、模型下载与实际语音/OCR/翻译仍需按目标宿主单独验收。
+
+**回退到旧 UI**：使用 `release/1.x-legacy` 分支或匹配的 1.x 制品和宿主代码。2.0 没有可单独移除的 Compose 模块，仅删除 `setHost()` 或改 XML 类名不会恢复旧控制器。
 
 ## 6. 2.0 默认替代状态与兼容边界
 

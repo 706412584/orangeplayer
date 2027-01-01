@@ -22,18 +22,7 @@ import kotlin.math.roundToInt
 @Composable
 internal fun SubtitlePanel(p: CitrusPlayer, page: Page) = with(p) {
     if (page == Page.Voice) {
-        val supported = Libs.isSupported(Libs.BUNDLE_ASR)
-        val available = supported && SherpaAvailabilityChecker.isSherpaAvailable()
-        val ready = available && AsrSubtitleGenerator.isModelReady(video.context)
-        Section("离线语音识别")
-        Label(when {
-            !supported -> "当前版本未集成语音识别"
-            !available -> "请先安装语音识别组件，再按需下载离线模型。"
-            !ready -> "语音识别组件已就绪，还需下载离线模型。"
-            else -> "组件与模型已就绪，可识别当前视频的音轨。"
-        }, ink = muted, lines = 3)
-        if (supported && !available) Setting(Bundle, "扩展包管理", "语音识别组件") { open(Page.Extensions) }
-        if (available) ActionButton(if (ready) "打开识别与生成设置" else "打开模型下载设置") { native(ASR_SETTINGS) }
+        VoicePanel(p)
         return@with
     }
     key(source) {
@@ -93,7 +82,7 @@ internal fun SubtitlePanel(p: CitrusPlayer, page: Page) = with(p) {
     Setting(Voice, "语音生成字幕", "识别视频音轨") { open(Page.Voice) }
     val ocr = OcrAvailabilityChecker.isOcrTranslateAvailable()
     Setting(Scan, "画面字幕识别", if (ocr) "OCR 翻译" else "需要识别与翻译组件") {
-        if (ocr) native(OCR_SETTINGS) else open(Page.Extensions)
+        native(OCR_SETTINGS)
     }
     Setting(Translate, "AI 批量翻译", prefs.aiTargetLang.orEmpty()) { native(TRANSLATE) }
     Setting(Tune, "翻译与模型设置") { native(AI_SETTINGS) }

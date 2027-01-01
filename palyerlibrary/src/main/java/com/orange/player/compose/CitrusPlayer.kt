@@ -22,7 +22,11 @@ import com.orange.playerlibrary.utils.EpisodeUrlMatcher
 internal enum class Page(val title: String) {
     Open("打开视频"), Settings("播放设置"), Preferences("播放偏好"), Episodes("播放列表"),
     Speed("播放倍速"), Boost("长按倍速"), Engine("内核与解码"), Display("画面设置"),
-    Extensions("扩展包管理"), Subtitles("字幕设置"), Network("加载网络字幕"), Voice("语音生成字幕")
+    Extensions("扩展包管理"), Subtitles("字幕设置"), Network("加载网络字幕"), Voice("语音生成字幕"),
+    Download("下载视频"), Downloads("下载管理"), Timer("定时关闭"), Skip("片头片尾"),
+    DanmakuInput("发送弹幕"), DanmakuSettings("弹幕设置"), Ai("翻译与模型设置"),
+    Ocr("画面字幕识别"), Languages("OCR 语言包"), Sniffing("网页视频嗅探"),
+    History("播放历史"), Diagnostics("更多测试"), Cast("投屏设备")
 }
 
 internal data class Episode(val index: Int, val title: String, val url: String)
@@ -64,6 +68,21 @@ class CitrusPlayer @JvmOverloads constructor(
     internal var playMode by mutableStateOf(prefs.playMode)
     internal var bottomTrack by mutableStateOf(prefs.isBottomProgressEnabled)
     internal var nextVisible by mutableStateOf(true)
+    internal val hasTools get() = tools != null
+    internal var returnToTools by mutableStateOf(false)
+        private set
+    internal val tasks = mutableStateListOf<CitrusTaskProgress>()
+    internal var asrProgress by mutableStateOf<Pair<Int, String>?>(null)
+    internal var editingScanRegion by mutableStateOf(false)
+    internal var inPip by mutableStateOf(false)
+    internal val languageDownloads = mutableStateMapOf<String, String>()
+    private val languageManagerDelegate = lazy { com.orange.playerlibrary.ocr.LanguagePackManager(video.context) }
+    internal val languageManager by languageManagerDelegate
+    private val castSessionDelegate = lazy { CitrusCastSession(this) }
+    internal val castSession by castSessionDelegate
+    internal var confirmation by mutableStateOf<CitrusConfirmation?>(null)
+    internal var disposed = false
+        private set
     internal val pages = mutableStateListOf<Page>()
     internal val page get() = pages.lastOrNull()
     internal val playing get() = state == STATE_PLAYING || state == STATE_BUFFERED
@@ -214,19 +233,75 @@ class CitrusPlayer @JvmOverloads constructor(
     }
 
     internal fun open(page: Page) {
+        if (tools?.visibility == View.VISIBLE) returnToTools = true
         closeTools()
-        refresh()
         if (this.page != page) pages.add(page)
         video.hideController()
     }
 
     internal fun closePanels() {
+        returnToTools = false
         pages.clear()
         video.showController()
     }
 
+    // Java and demo entry points share the same panel stack as the playback controls.
+    fun showDownloadPanel() {
+        if (prefs.isDownloadEnabled) open(Page.Download) else message("下载功能已被禁用")
+    }
+    fun showDownloadManager() = open(Page.Downloads)
+    fun showExtensionsPanel() = open(Page.Extensions)
+    fun showSettingsPanel() = open(Page.Settings)
+    fun showSpeedPanel() = open(Page.Speed)
+    fun showEnginePanel() = open(Page.Engine)
+    fun showDisplayPanel() = open(Page.Display)
+    fun showSubtitlesPanel() = open(Page.Subtitles)
+    fun showPreferencesPanel() = open(Page.Preferences)
+    fun showEpisodesPanel() = open(Page.Episodes)
+    fun showTimerPanel() = open(Page.Timer)
+    fun showSkipPanel() = open(Page.Skip)
+    fun showDanmakuInputPanel() = open(Page.DanmakuInput)
+    fun showDanmakuSettingsPanel() = open(Page.DanmakuSettings)
+    fun showAiPanel() = open(Page.Ai)
+    fun showOcrPanel() = open(Page.Ocr)
+    fun showVoicePanel() = open(Page.Voice)
+    fun showNetworkSubtitlePanel() = open(Page.Network)
+    fun showSniffingPanel() = open(Page.Sniffing)
+    fun hideSniffingPanel() { if (page == Page.Sniffing) handleBack() }
+    fun isSniffingPanelShowing() = page == Page.Sniffing
+    internal var playHistory: ((com.orange.playerlibrary.history.PlayHistory) -> Unit)? = null
+    fun showHistoryPanel(play: java.util.function.Consumer<com.orange.playerlibrary.history.PlayHistory>) {
+        playHistory = { play.accept(it) }; open(Page.History)
+    }
+    fun showDiagnosticsPanel() = open(Page.Diagnostics)
+    fun showCastPanel() = open(Page.Cast)
+    fun showNotice(title: String, text: String) = showConfirmation(title, text, "知道了", Runnable { })
+    fun showScanRegionEditor() { closePanels(); editingScanRegion = true }
+    fun updateAsrProgress(percent: Int, hint: String) { if (!disposed) asrProgress = percent.coerceIn(0, 100) to hint }
+    fun hideAsrProgress() { asrProgress = null }
+
+    internal fun downloadLanguage(pack: com.orange.playerlibrary.ocr.LanguagePackManager.LanguagePack) {
+        if (languageDownloads[pack.code]?.endsWith("下载中") == true) return
+        languageDownloads[pack.code] = "下载中"
+        languageManager.downloadLanguage(pack.code, object : com.orange.playerlibrary.ocr.LanguagePackManager.DownloadCallback {
+            override fun onProgress(progress: Int, downloaded: Long, total: Long) {
+                if (!disposed) languageDownloads[pack.code] = "$progress% · 下载中"
+            }
+            override fun onSuccess() { if (!disposed) languageDownloads.remove(pack.code) }
+            override fun onError(error: String?) {
+                if (!disposed) languageDownloads[pack.code] = "失败：${error.orEmpty()}，可重试"
+            }
+        })
+    }
+
+    fun showConfirmation(title: String, text: String, confirm: String, action: Runnable) {
+        if (!disposed) confirmation = CitrusConfirmation(title, text, confirm, action)
+    }
+
+    fun createTaskProgress(): CitrusTaskProgress = CitrusTaskProgress(this)
+
     internal fun native(action: ControlAction) {
-        if (action != ControlAction.DANMAKU) closePanels()
+        if (action in listOf(ControlAction.PICK_SUBTITLE, ControlAction.SMALL_WINDOW, ControlAction.CAST)) closePanels()
         events.performControlAction(action)
         refresh()
     }
@@ -248,10 +323,15 @@ class CitrusPlayer @JvmOverloads constructor(
 
     fun handleBack(): Boolean {
         when {
+            confirmation != null -> confirmation = null
+            editingScanRegion -> editingScanRegion = false
+            tasks.isNotEmpty() -> tasks.last().requestClose()
             locked -> lock(false)
             pages.isNotEmpty() -> {
                 pages.removeAt(pages.lastIndex)
-                if (pages.isEmpty()) video.showController()
+                if (pages.isEmpty()) {
+                    if (returnToTools) showTools() else video.showController()
+                }
             }
             video.isFullScreen -> request(NORMAL)
             tools?.visibility == View.VISIBLE -> closeTools()
@@ -261,11 +341,19 @@ class CitrusPlayer @JvmOverloads constructor(
     }
 
     fun setInPip(active: Boolean) {
+        inPip = active
         overlay.visibility = if (active) View.GONE else View.VISIBLE
         if (active) closePanels() else refresh()
     }
 
     fun dispose() {
+        disposed = true
+        confirmation = null
+        playHistory = null
+        asrProgress = null
+        if (languageManagerDelegate.isInitialized()) languageManager.shutdown()
+        if (castSessionDelegate.isInitialized()) castSession.dispose()
+        tasks.toList().forEach { it.dismiss() }
         video.removeOnStateChangeListener(this)
         video.composeUi = null
         overlay.disposeComposition()

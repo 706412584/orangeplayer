@@ -29,6 +29,18 @@ public class SimpleDownloadManager {
     
     private Context mContext;
     private VideoDownloaderWrapper mVideoDownloader;
+    // 去广告清单异步生成。源地址用于选集去重，下载器仍按实际清单地址管理任务。
+    private final java.util.concurrent.ConcurrentHashMap<String, String> preparing = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.Map<String, String> taskUrls = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public java.util.Map<String, String> getPreparingDownloads() {
+        return new java.util.HashMap<>(preparing);
+    }
+
+    public String getTaskUrl(String source) {
+        String resolved = taskUrls.get(source);
+        return resolved != null ? resolved : source;
+    }
     
     /**
      * 获取单例实例
@@ -84,11 +96,16 @@ public class SimpleDownloadManager {
 
         // 去广告开启时改用无广告版 m3u8（广告段直接删除，无占位黑屏），
         // 否则下载产物与播放不一致（下载到带广告的原始源）。异步获取避免主线程网络请求。
-        com.orange.playerlibrary.M3U8AdManager.getInstance(mContext).getDownloadUrlAsync(url,
-                downloadUrl -> {
+        if (preparing.putIfAbsent(url, title != null ? title : "未命名视频") != null) return -1;
+        try {
+            com.orange.playerlibrary.M3U8AdManager.getInstance(mContext).getDownloadUrlAsync(url, downloadUrl -> {
+                try {
                     if (!url.equals(downloadUrl)) {
+                        taskUrls.put(url, downloadUrl);
                         android.util.Log.d("SimpleDownloadManager",
                                 "Ad-removal enabled, downloading ad-free m3u8: " + downloadUrl);
+                    } else {
+                        taskUrls.remove(url);
                     }
                     // 使用 VideoDownloader 统一处理所有格式
                     // VideoDownloader 会自动识别视频类型（M3U8、MP4、FLV 等）
@@ -112,7 +129,14 @@ public class SimpleDownloadManager {
                                             Toast.makeText(mContext, "下载失败: " + error, Toast.LENGTH_LONG).show());
                                 }
                             });
-                });
+                } finally {
+                    preparing.remove(url);
+                }
+            });
+        } catch (RuntimeException error) {
+            preparing.remove(url);
+            throw error;
+        }
 
         return -1;  // VideoDownloader 使用自己的任务 ID 系统
     }

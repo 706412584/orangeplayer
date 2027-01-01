@@ -31,6 +31,14 @@ internal val playModes = linkedMapOf("sequential" to "顺序播放", "single_loo
 
 @Composable
 internal fun StandardPanel(p: CitrusPlayer) = with(p) {
+    if (editingScanRegion) {
+        Column(Modifier.fillMaxSize().background(Paper).padding(18.dp)) {
+            Label("调整字幕扫描区域", 21, Night, Bold)
+            Label("拖动视频中的边框调整范围，在顶部保存或取消。", ink = Ash, lines = 3,
+                modifier = Modifier.padding(vertical = 12.dp))
+        }
+        return@with
+    }
     if (page != null) {
         Panel(p)
     } else {
@@ -47,6 +55,10 @@ internal fun StandardPanel(p: CitrusPlayer) = with(p) {
                             STATE_PLAYBACK_COMPLETED -> "播放完毕"
                             else -> "点按播放"
                         } + "  ·  " + engineName(video.currentPlayerEngine), 13, Ash)
+                    }
+                    if (hasTools) {
+                        Label("测试台", 13, Night, Bold, Modifier.padding(end = 8.dp).clip(CircleShape)
+                            .background(Sand).clickable { showTools() }.padding(13.dp, 12.dp))
                     }
                     Row(Modifier.clip(CircleShape).background(Color(0xFFFFE8D8)).clickable { open(Page.Open) }
                         .padding(14.dp, 11.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -82,9 +94,6 @@ internal fun StandardPanel(p: CitrusPlayer) = with(p) {
             }
             items(episodes) { EpisodeRow(p, it) }
             if (episodes.isEmpty()) item { Label("暂无选集", ink = Ash, modifier = Modifier.padding(18.dp)) }
-            item {
-                Label("播放源与调试工具", 13, Ash, modifier = Modifier.fillMaxWidth().clickable { showTools() }.padding(20.dp))
-            }
         }
     }
 }
@@ -125,7 +134,11 @@ internal fun FullPanel(p: CitrusPlayer) {
     Box(Modifier.fillMaxSize().background(Color.Black.copy(.30f))
         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { p.closePanels() },
         contentAlignment = if (wide) Alignment.CenterEnd else Alignment.BottomCenter) {
-        val size = if (wide) Modifier.fillMaxHeight().width(390.dp) else Modifier.fillMaxWidth().fillMaxHeight(.68f)
+        val size = when {
+            !p.fullscreen -> Modifier.fillMaxSize() // Standalone player without a details container.
+            wide -> Modifier.fillMaxHeight().width(390.dp)
+            else -> Modifier.fillMaxWidth().fillMaxHeight(.68f)
+        }
         Box(size.background(Color(0xF8181927), RoundedCornerShape(topStart = 24.dp, topEnd = if (wide) 0.dp else 24.dp))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) { Panel(p) }
     }
@@ -137,11 +150,13 @@ private fun Panel(p: CitrusPlayer) = with(p) {
     val ink = if (fullscreen) Cream else Night
     Column(Modifier.fillMaxSize().background(if (fullscreen) Color.Transparent else Paper).imePadding()) {
         Row(Modifier.fillMaxWidth().padding(6.dp, 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (pages.size > 1) Tool(Back, light = !fullscreen) { handleBack() } else Spacer(Modifier.width(12.dp))
+            if (pages.size > 1 || returnToTools) Tool(Back, light = !fullscreen) { handleBack() } else Spacer(Modifier.width(12.dp))
             Label(current.title, 21, ink, Bold, Modifier.weight(1f))
             Tool(Close, light = !fullscreen) { closePanels() }
         }
-        key(current) {
+        if (current == Page.Download || current == Page.Downloads) {
+            DownloadPanel(p, current == Page.Downloads)
+        } else key(current) {
             if (current == Page.Episodes) {
                 LazyColumn { items(episodes) { EpisodeRow(p, it) } }
                 if (episodes.isEmpty()) Label("暂无选集", ink = ink, modifier = Modifier.padding(18.dp))
@@ -163,7 +178,17 @@ private fun Panel(p: CitrusPlayer) = with(p) {
                     Page.Settings, Page.Preferences, Page.Engine, Page.Display -> SettingsPanel(p, current)
                     Page.Subtitles, Page.Voice -> SubtitlePanel(p, current)
                     Page.Extensions -> ExtensionPanel(p)
-                    Page.Episodes -> Unit
+                    Page.Timer -> TimerPanel(p)
+                    Page.Skip -> SkipPanel(p)
+                    Page.DanmakuInput, Page.DanmakuSettings -> DanmakuPanel(p, current == Page.DanmakuInput)
+                    Page.Ai -> AiPanel(p)
+                    Page.Ocr -> OcrPanel(p)
+                    Page.Languages -> LanguagePanel(p)
+                    Page.Sniffing -> SniffingPanel(p)
+                    Page.History -> HistoryPanel(p)
+                    Page.Diagnostics -> DiagnosticsPanel(p)
+                    Page.Cast -> CastPanel(p)
+                    Page.Episodes, Page.Download, Page.Downloads -> Unit
                 }
                 Spacer(Modifier.height(22.dp))
             }
@@ -186,9 +211,9 @@ internal fun Choices(options: List<String>, selected: Int, dark: Boolean, select
 }
 
 @Composable
-internal fun ActionButton(text: String, action: () -> Unit) {
-    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).height(48.dp).clip(CircleShape).background(Orange)
-        .clickable(role = Role.Button, onClick = action), contentAlignment = Alignment.Center) { Label(text, 15, Night, Bold) }
+internal fun ActionButton(text: String, enabled: Boolean = true, action: () -> Unit) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp).height(48.dp).clip(CircleShape).background(if (enabled) Orange else Mist)
+        .clickable(enabled = enabled, role = Role.Button, onClick = action), contentAlignment = Alignment.Center) { Label(text, 15, Night, Bold) }
 }
 
 @Composable
@@ -212,6 +237,6 @@ private fun Address(p: CitrusPlayer, subtitle: Boolean) = with(p) {
     }
     if (!subtitle) {
         ActionButton("选择本地视频") { closePanels(); pickFile.run() }
-        Label("嗅探与调试工具", ink = ink, modifier = Modifier.fillMaxWidth().clickable { showTools() }.padding(12.dp))
+        if (hasTools) Label("嗅探与测试台", ink = ink, modifier = Modifier.fillMaxWidth().clickable { showTools() }.padding(12.dp))
     }
 }

@@ -116,6 +116,7 @@ public class VideoDownloaderWrapper {
             manager.setGlobalDownloadListener(new DownloadListener() {
                 @Override
                 public void onDownloadDefault(VideoTaskItem item) {
+                    mCallbackMap.remove(item.getUrl());
                     android.util.Log.d("VideoDownloaderWrapper", "Download default: " + item.getUrl());
                 }
                 
@@ -415,7 +416,8 @@ public class VideoDownloaderWrapper {
             
             File parentDir = originalFile.getParentFile();
             File newFile = new File(parentDir, newFileName);
-            
+            if (originalFile.equals(newFile)) return originalPath;
+
             // 如果目标文件已存在，添加序号
             int counter = 1;
             while (newFile.exists()) {
@@ -475,7 +477,9 @@ public class VideoDownloaderWrapper {
             VideoDownloadManager manager = VideoDownloadManager.getInstance();
             if (manager != null) {
                 com.orange.downloader.model.VideoTaskItem taskItem = manager.getDownloadTaskItem(url);
-                if (taskItem != null && taskItem.isCompleted() && taskItem.getTaskState() == com.orange.downloader.model.VideoTaskState.SUCCESS) {
+                // An interrupted .video file or a single HLS segment is not a local video.
+                if (taskItem != null && !taskItem.isSuccessState()) return null;
+                if (taskItem != null && taskItem.isCompleted()) {
                     String filePath = taskItem.getFilePath();
                     if (filePath != null) {
                         java.io.File file = new java.io.File(filePath);

@@ -1,25 +1,20 @@
 package com.orange.player;
 
 import android.content.res.Configuration;
-import android.app.Dialog;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.text.TextUtils;
-import android.view.LayoutInflater;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
-import android.widget.ImageView;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import com.google.android.material.tabs.TabLayout;
+import com.orange.playerlibrary.VideoEventManager.ControlAction;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.recyclerview.widget.LinearLayoutManager;
-import androidx.recyclerview.widget.RecyclerView;
 
 import com.orange.playerlibrary.DanmakuControllerImpl;
 import com.orange.playerlibrary.OrangeVideoController;
@@ -27,7 +22,6 @@ import com.orange.playerlibrary.OrangevideoView;
 import com.orange.playerlibrary.PiPHelper;
 import com.orange.playerlibrary.VideoSniffing;
 import com.orange.playerlibrary.history.PlayHistory;
-import com.orange.playerlibrary.history.PlayHistoryManager;
 import com.orange.playerlibrary.interfaces.IDanmakuController;
 import com.orange.playerlibrary.interfaces.OnStateChangeListener;
 import com.shuyu.gsyvideoplayer.GSYVideoManager;
@@ -418,12 +412,27 @@ public class MainActivity extends AppCompatActivity {
         // 容器契约：把宿主预留的全屏容器交给播放器，全屏时不再搬进 DecorView（零 reparent）
         mVideoView.setFullscreenContainer(findViewById(R.id.player_fullscreen_container));
 
-        // 调试日志折叠开关
-        TextView btnToggleLog = findViewById(R.id.btn_toggle_log);
-        btnToggleLog.setOnClickListener(v -> {
-            boolean show = mScrollLog.getVisibility() != View.VISIBLE;
-            mScrollLog.setVisibility(show ? View.VISIBLE : View.GONE);
-            btnToggleLog.setText(show ? "调试日志 ▾" : "调试日志 ▸");
+        TabLayout tabs = findViewById(R.id.demo_tabs);
+        int[] sections = {R.id.demo_playback, R.id.demo_episodes, R.id.demo_captions, R.id.demo_extras};
+        for (String title : new String[]{"播放", "选集", "弹幕字幕", "工具"}) {
+            tabs.addTab(tabs.newTab().setText(title));
+        }
+        tabs.addOnTabSelectedListener(new TabLayout.OnTabSelectedListener() {
+            @Override public void onTabSelected(TabLayout.Tab tab) {
+                for (int i = 0; i < sections.length; i++) {
+                    findViewById(sections[i]).setVisibility(i == tab.getPosition() ? View.VISIBLE : View.GONE);
+                }
+            }
+            @Override public void onTabUnselected(TabLayout.Tab tab) {}
+            @Override public void onTabReselected(TabLayout.Tab tab) {}
+        });
+        findViewById(R.id.btn_toggle_log).setOnClickListener(v -> showDemoLog(!mScrollLog.isShown()));
+        mEtVideoUrl.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId != android.view.inputmethod.EditorInfo.IME_ACTION_GO) return false;
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                    .hideSoftInputFromWindow(v.getWindowToken(), 0);
+            playInputUrl(false);
+            return true;
         });
 
         // 设置默认URL
@@ -502,9 +511,9 @@ public class MainActivity extends AppCompatActivity {
         Button btnPipTest = findViewById(R.id.btn_pip_test);
         Button btnSwitchAdRemoval = findViewById(R.id.btn_switch_ad_removal);
 
-        btnSpeedTest.setOnClickListener(v -> showSpeedDialog());
-        btnSwitchPlayer.setOnClickListener(v -> showPlayerSwitchDialog());
-        btnSubtitleTest.setOnClickListener(v -> testSubtitle());
+        btnSpeedTest.setOnClickListener(v -> mCitrus.showSpeedPanel());
+        btnSwitchPlayer.setOnClickListener(v -> mCitrus.showEnginePanel());
+        btnSubtitleTest.setOnClickListener(v -> mCitrus.showSubtitlesPanel());
         btnPipTest.setOnClickListener(v -> enterPictureInPicture());
 
         // 扩展包管理：按需下载的 native 组件与播放内核（种子/ASR/OCR/翻译/内核）。
@@ -552,7 +561,7 @@ public class MainActivity extends AppCompatActivity {
         btnAddEpisodes.setOnClickListener(v -> addEpisodes());
         btnShowPlaylist.setOnClickListener(v -> showPlaylist());
         btnPlayNext.setOnClickListener(v -> playNextEpisode());
-        btnPlayMode.setOnClickListener(v -> showPlayModeDialog());
+        btnPlayMode.setOnClickListener(v -> mCitrus.showPreferencesPanel());
 
         // 投屏和下载功能按钮
         Button btnCastScreen = findViewById(R.id.btn_cast_screen);
@@ -561,17 +570,11 @@ public class MainActivity extends AppCompatActivity {
         Button btnTestFeature = findViewById(R.id.btn_test_feature);
 
         btnCastScreen.setOnClickListener(v -> testCastScreen());
-        btnDownloadVideo.setOnClickListener(v -> {
-            // 在 MainActivity 中点击下载测试按钮，也要遵循全局禁用配置
-            com.orange.playerlibrary.PlayerSettingsManager settingsManager = 
-                com.orange.playerlibrary.PlayerSettingsManager.getInstance(this);
-            if (settingsManager != null && !settingsManager.isDownloadEnabled()) {
-                log("✗ 无法下载：全局下载功能已被禁用");
-                android.widget.Toast.makeText(this, "下载功能已被禁用，请在底部开启", android.widget.Toast.LENGTH_SHORT).show();
-                return;
-            }
-            testDownloadVideo();
-        });
+        btnDownloadVideo.setOnClickListener(v -> mController.getVideoEventManager()
+                .performControlAction(ControlAction.DOWNLOAD));
+        findViewById(R.id.btn_download_manager).setOnClickListener(v -> mCitrus.showDownloadManager());
+        findViewById(R.id.btn_danmaku_settings).setOnClickListener(v -> mController.getVideoEventManager()
+                .performControlAction(ControlAction.DANMAKU_SETTINGS));
         btnClearEpisodes.setOnClickListener(v -> clearEpisodes());
         btnTestFeature.setOnClickListener(v -> showMoreTestDialog());
 
@@ -603,10 +606,13 @@ public class MainActivity extends AppCompatActivity {
 
         // 禁用/开启下载功能测试按钮
         Button btnToggleDownload = findViewById(R.id.btn_toggle_download);
+        btnToggleDownload.setText(com.orange.playerlibrary.PlayerSettingsManager.getInstance(this)
+                .isDownloadEnabled() ? "禁用下载" : "开启下载");
         btnToggleDownload.setOnClickListener(v -> {
             com.orange.playerlibrary.PlayerSettingsManager settingsManager = com.orange.playerlibrary.PlayerSettingsManager.getInstance(this);
             boolean isEnabled = settingsManager.isDownloadEnabled();
             settingsManager.setDownloadEnabled(!isEnabled);
+            btnToggleDownload.setText(isEnabled ? "开启下载" : "禁用下载");
             
             // 增加控制台日志输出和醒目的 Toast
             String status = !isEnabled ? "开启" : "禁用";
@@ -809,7 +815,7 @@ public class MainActivity extends AppCompatActivity {
         // 设置加载动画（默认已是 LINE_SCALE_PULSE_OUT）
         mController.setLoading(OrangeVideoController.IndicatorType.LINE_SCALE_PULSE_OUT);
 
-        // Compose 接管控制层。addDefaultControlComponent 会额外创建一套 VodControlView。
+        // 橘瓣控制层由 OrangevideoView 自动装配，宿主只需初始化弹幕。
         if (mController.getDanmakuController() == null) mController.initDanmaku();
 
         // 获取弹幕控制器（用于加载测试数据）
@@ -837,7 +843,10 @@ public class MainActivity extends AppCompatActivity {
                     mEtVideoUrl.setText(url);
                     playInputUrl(false);
                 });
-        findViewById(R.id.close_demo_tools).setOnClickListener(v -> mCitrus.closeTools());
+        findViewById(R.id.close_demo_tools).setOnClickListener(v -> {
+            showDemoLog(false);
+            mCitrus.closeTools();
+        });
 
         // 准备当前集，不自动播放。
         if (mCurrentUrl != null && !mCurrentUrl.isEmpty()) {
@@ -1027,14 +1036,25 @@ public class MainActivity extends AppCompatActivity {
         boolean currentEnabled = mVideoView.isControllerVisibilityEnabled();
         boolean newEnabled = !currentEnabled;
         mVideoView.setControllerVisibilityEnabled(newEnabled);
-        btn.setText(newEnabled ? "禁用控制器UI" : "启用控制器UI");
+        btn.setText(newEnabled ? "禁用控制栏" : "启用控制栏");
         log("控制器UI: " + (newEnabled ? "已启用" : "已禁用（功能保留）"));
+    }
+
+    private void showDemoLog(boolean show) {
+        findViewById(R.id.demo_controls).setVisibility(show ? View.GONE : View.VISIBLE);
+        mScrollLog.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) mScrollLog.post(() -> mScrollLog.fullScroll(ScrollView.FOCUS_DOWN));
+        ((TextView) findViewById(R.id.btn_toggle_log)).setText(show ? "返回测试" : "调试日志");
     }
 
     private void setupBackPressedHandler() {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (!mVideoView.isFullScreen() && mScrollLog.isShown()) {
+                    showDemoLog(false);
+                    return;
+                }
                 if (mCitrus != null && mCitrus.handleBack()) return;
                 // 全屏时 BACK 先退出全屏，而不是退出 App。
                 // 优先读播放器自身的全屏状态（单一真值）；GSYVideoManager.isFullState()
@@ -1215,71 +1235,7 @@ public class MainActivity extends AppCompatActivity {
     // ===== 播放历史功能 =====
 
     private void showPlayHistoryDialog() {
-        View dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_play_history, null);
-
-        RecyclerView rvHistory = dialogView.findViewById(R.id.rv_history);
-        TextView tvEmpty = dialogView.findViewById(R.id.tv_empty);
-        Button btnClear = dialogView.findViewById(R.id.btn_clear_history);
-
-        // 获取历史列表
-        List<PlayHistory> historyList = PlayHistoryManager.getInstance(this).getHistoryList(50);
-
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setView(dialogView)
-                .create();
-
-        if (historyList.isEmpty()) {
-            tvEmpty.setVisibility(View.VISIBLE);
-            rvHistory.setVisibility(View.GONE);
-        } else {
-            tvEmpty.setVisibility(View.GONE);
-            rvHistory.setVisibility(View.VISIBLE);
-
-            rvHistory.setLayoutManager(new LinearLayoutManager(this));
-            PlayHistoryAdapter adapter = new PlayHistoryAdapter(historyList,
-                    new PlayHistoryAdapter.OnItemClickListener() {
-                        @Override
-                        public void onItemClick(PlayHistory history) {
-                            // 播放选中的视频
-                            dialog.dismiss();
-                            playFromHistory(history);
-                        }
-
-                        @Override
-                        public void onDeleteClick(PlayHistory history, int position) {
-                            // 删除历史记录
-                            PlayHistoryManager.getInstance(MainActivity.this).deleteHistory(history.getVideoUrl());
-                            historyList.remove(position);
-                            rvHistory.getAdapter().notifyItemRemoved(position);
-                            log("🗑 删除历史: " + (history.getVideoTitle().isEmpty() ? "未命名" : history.getVideoTitle()));
-
-                            if (historyList.isEmpty()) {
-                                tvEmpty.setVisibility(View.VISIBLE);
-                                rvHistory.setVisibility(View.GONE);
-                            }
-                        }
-                    });
-            rvHistory.setAdapter(adapter);
-        }
-
-        // 清空按钮
-        btnClear.setOnClickListener(v -> {
-            new AlertDialog.Builder(this)
-                    .setTitle("确认清空")
-                    .setMessage("确定要清空所有播放历史吗？")
-                    .setPositiveButton("清空", (d, w) -> {
-                        PlayHistoryManager.getInstance(this).clearAll();
-                        historyList.clear();
-                        tvEmpty.setVisibility(View.VISIBLE);
-                        rvHistory.setVisibility(View.GONE);
-                        log("🗑 已清空所有播放历史");
-                    })
-                    .setNegativeButton("取消", null)
-                    .show();
-        });
-
-        dialog.show();
-        log("📋 打开播放历史，共 " + historyList.size() + " 条记录");
+        mCitrus.showHistoryPanel(this::playFromHistory);
     }
 
     private void playFromHistory(PlayHistory history) {
@@ -1319,196 +1275,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ===== 更多功能示例 =====
-
-    /**
-     * 倍速测试
-     */
-    private void showSpeedDialog() {
-        String[] speeds = {"0.5x", "0.75x", "1.0x", "1.25x", "1.5x", "2.0x", "3.0x"};
-        float[] speedValues = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f};
-        
-        new AlertDialog.Builder(this)
-            .setTitle("选择播放倍速")
-            .setItems(speeds, (dialog, which) -> {
-                float speed = speedValues[which];
-                mVideoView.setSpeed(speed);
-                log("⚡ 设置倍速: " + speeds[which]);
-            })
-            .show();
-    }
-
-    /**
-     * 切换播放器内核
-     */
-    private void showPlayerSwitchDialog() {
-        // 内核清单由 PlayerEngineAvailability 决定，不硬编码——so 已改为按需下载，
-        // 「宿主引了依赖」不等于「现在能用」。与全屏设置里的播放核心按钮同一套判定：
-        //   不支持（宿主未引依赖）→ 不列出
-        //   支持但 so 未下载       → 列出并标注，点击引导去扩展包管理下载
-        //   可用                  → 正常可选
-        // 之前这里硬编码 4 项，既漏了 MPV，也会让未下载的 IJK/阿里云显示成可选，
-        // 选中后静默回退到系统内核。
-        String[] allEngines = {
-            com.orange.playerlibrary.PlayerConstants.ENGINE_DEFAULT,
-            com.orange.playerlibrary.PlayerConstants.ENGINE_EXO,
-            com.orange.playerlibrary.PlayerConstants.ENGINE_IJK,
-            com.orange.playerlibrary.PlayerConstants.ENGINE_ALI,
-            com.orange.playerlibrary.PlayerConstants.ENGINE_MPV,
-        };
-
-        java.util.List<String> engineList = new java.util.ArrayList<>();
-        java.util.List<String> labelList = new java.util.ArrayList<>();
-        java.util.List<Boolean> readyList = new java.util.ArrayList<>();
-
-        for (String engine : allEngines) {
-            if (!com.orange.playerlibrary.utils.PlayerEngineAvailability.isSupported(engine)) {
-                continue;
-            }
-            boolean ready = com.orange.playerlibrary.utils.PlayerEngineAvailability.isUsable(engine);
-            engineList.add(engine);
-            labelList.add(engineLabel(engine) + (ready ? "" : "（需先下载）"));
-            readyList.add(ready);
-        }
-
-        final String[] engines = engineList.toArray(new String[0]);
-        final String[] players = labelList.toArray(new String[0]);
-        final boolean[] ready = new boolean[readyList.size()];
-        for (int i = 0; i < ready.length; i++) {
-            ready[i] = readyList.get(i);
-        }
-        android.util.Log.d("MainActivity", "内核清单: " + java.util.Arrays.toString(players)
-                + " ready=" + java.util.Arrays.toString(ready));
-
-        // 获取当前播放器内核
-        com.orange.playerlibrary.PlayerSettingsManager settingsManager =
-            com.orange.playerlibrary.PlayerSettingsManager.getInstance(this);
-        String currentEngine = settingsManager.getPlayerEngine();
-
-        // 找到当前选中的索引
-        int currentIndex = 0;
-        for (int i = 0; i < engines.length; i++) {
-            if (engines[i].equals(currentEngine)) {
-                currentIndex = i;
-                break;
-            }
-        }
-
-        new AlertDialog.Builder(this)
-            .setTitle("选择播放器内核")
-            .setSingleChoiceItems(players, currentIndex, (dialog, which) -> {
-                String engine = engines[which];
-
-                // 未下载的内核：引导去扩展包管理，而不是切过去静默回退
-                if (!ready[which]) {
-                    dialog.dismiss();
-                    String bundleId =
-                            com.orange.playerlibrary.utils.PlayerEngineAvailability.bundleIdFor(engine);
-                    log("⚠️ " + engineLabel(engine) + " 尚未下载，请先在扩展包管理中安装");
-                    android.widget.Toast.makeText(this,
-                            engineLabel(engine) + " 需要先下载，请到「扩展包管理」安装",
-                            android.widget.Toast.LENGTH_LONG).show();
-                    if (bundleId != null && mController != null
-                            && mController.getVideoEventManager() != null) {
-                        mController.getVideoEventManager().showNativeLibsDialog();
-                    }
-                    return;
-                }
-
-                // 如果选择的是当前内核，不需要切换
-                if (engine.equals(currentEngine)) {
-                    dialog.dismiss();
-                    return;
-                }
-
-                long currentPosition = mVideoView.getCurrentPositionWhenPlaying();
-                boolean wasPlaying = mVideoView.isPlaying();
-
-                // 1. 保存播放器内核设置（持久化）
-                settingsManager.setPlayerEngine(engine);
-
-                // 2. 完全释放旧播放器
-                mVideoView.release();
-                com.shuyu.gsyvideoplayer.GSYVideoManager.releaseAllVideos();
-
-                // 3. 切换播放器工厂
-                mVideoView.selectPlayerFactory(engine);
-
-                // 4. 重新设置视频
-                mVideoView.setUp(mCurrentUrl, true, mCurrentTitle);
-
-                // 5. 从当前位置继续播放
-                if (currentPosition > 0) {
-                    mVideoView.setSeekOnStart(currentPosition);
-                }
-
-                if (wasPlaying) {
-                    mVideoView.startPlayLogic();
-                }
-
-                log("🔄 切换播放器: " + players[which] + " (已持久化)");
-                dialog.dismiss();
-            })
-            .setNegativeButton("取消", null)
-            .show();
-    }
-
-    /** 内核的展示名，与全屏设置里的播放核心按钮保持一致 */
-    private static String engineLabel(String engine) {
-        if (com.orange.playerlibrary.PlayerConstants.ENGINE_DEFAULT.equals(engine)) {
-            return "系统播放器";
-        }
-        if (com.orange.playerlibrary.PlayerConstants.ENGINE_EXO.equals(engine)) {
-            return "ExoPlayer";
-        }
-        if (com.orange.playerlibrary.PlayerConstants.ENGINE_IJK.equals(engine)) {
-            return "IJK播放器";
-        }
-        if (com.orange.playerlibrary.PlayerConstants.ENGINE_ALI.equals(engine)) {
-            return "阿里云播放器";
-        }
-        if (com.orange.playerlibrary.PlayerConstants.ENGINE_MPV.equals(engine)) {
-            return "MPV播放器";
-        }
-        return engine;
-    }
-
-    /**
-     * 字幕测试
-     */
-    private void testSubtitle() {
-        // 示例字幕URL（需要替换为实际的字幕文件）
-        String subtitleUrl = "https://example.com/subtitle.srt";
-        
-        new AlertDialog.Builder(this)
-            .setTitle("字幕功能")
-            .setMessage("字幕功能需要提供 .srt 或 .ass 格式的字幕文件URL")
-            .setPositiveButton("加载示例字幕", (dialog, which) -> {
-                if (mController != null) {
-                    mController.loadSubtitle(subtitleUrl, 
-                        new com.orange.playerlibrary.subtitle.SubtitleManager.OnSubtitleLoadListener() {
-                            @Override
-                            public void onLoadSuccess(int count) {
-                                log("✓ 字幕加载成功，共 " + count + " 条");
-                                mController.startSubtitle();
-                            }
-                            
-                            @Override
-                            public void onLoadFailed(String error) {
-                                log("❌ 字幕加载失败: " + error);
-                            }
-                        });
-                }
-            })
-            .setNegativeButton("切换字幕显示", (dialog, which) -> {
-                if (mController != null) {
-                    mController.toggleSubtitle();
-                    boolean enabled = mController.isSubtitleEnabled();
-                    log("字幕: " + (enabled ? "显示" : "隐藏"));
-                }
-            })
-            .setNeutralButton("取消", null)
-            .show();
-    }
 
     /**
      * 进入画中画模式
@@ -2043,451 +1809,20 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    /**
-     * 播放方式设置
-     */
-    private void showPlayModeDialog() {
-        String[] modes = {"顺序播放", "单集循环", "播放后暂停"};
-        String[] modeValues = {"sequential", "single_loop", "play_pause"};
-        
-        com.orange.playerlibrary.PlayerSettingsManager settings = 
-            com.orange.playerlibrary.PlayerSettingsManager.getInstance(this);
-        String currentMode = settings.getPlayMode();
-        
-        // 找到当前模式的索引
-        int currentIndex = 0;
-        for (int i = 0; i < modeValues.length; i++) {
-            if (modeValues[i].equals(currentMode)) {
-                currentIndex = i;
-                break;
-            }
-        }
-        
-        new AlertDialog.Builder(this)
-            .setTitle("选择播放方式")
-            .setSingleChoiceItems(modes, currentIndex, (dialog, which) -> {
-                String mode = modeValues[which];
-                settings.setPlayMode(mode);
-                log("🔄 设置播放方式: " + modes[which]);
-                dialog.dismiss();
-            })
-            .setNegativeButton("取消", null)
-            .show();
-    }
-
     // ===== 投屏和下载功能 =====
 
     /**
      * 测试投屏功能
      */
     private void testCastScreen() {
-        // 检查 DLNA 是否可用
-        if (com.orange.playerlibrary.cast.DLNACastManager.isDLNAAvailable()) {
-            try {
-                com.orange.playerlibrary.cast.DLNACastManager.getInstance().startCast(
-                    this,
-                    mCurrentUrl,
-                    mCurrentTitle
-                );
-                log("📡 启动投屏功能");
-            } catch (Exception e) {
-                log("❌ 投屏失败: " + e.getMessage());
-            }
-        } else {
-            new AlertDialog.Builder(this)
-                .setTitle("投屏功能不可用")
-                .setMessage("投屏功能需要添加以下依赖：\n\n" +
-                           "implementation 'com.github.CarGuo.GSYVideoPlayer:gsyVideoPlayer-java:v8.6.0-release-jitpack'\n" +
-                           "implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.5.30'")
-                .setPositiveButton("确定", null)
-                .show();
-            log("❌ 投屏功能不可用（缺少依赖）");
-        }
-    }
-
-    /**
-     * 测试下载视频功能
-     */
-    private void testDownloadVideo() {
-        // 检查 URL 是否有效
-        if (mCurrentUrl == null || mCurrentUrl.isEmpty()) {
-            log("✗ 无法下载：视频 URL 为空");
-            return;
-        }
-        
-        // 创建自定义对话框（使用 AlertDialog）
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
-        View view = getLayoutInflater().inflate(
-            com.orange.playerlibrary.R.layout.dialog_download_confirm, null);
-        builder.setView(view);
-        
-        AlertDialog dialog = builder.create();
-        
-        // 设置对话框背景透明
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
-        }
-        
-        // 设置视频信息
-        TextView tvTitle = view.findViewById(com.orange.playerlibrary.R.id.tv_video_title);
-        tvTitle.setText(mCurrentTitle);
-        
-        // 下载管理按钮
-        view.findViewById(com.orange.playerlibrary.R.id.btn_download_manager).setOnClickListener(v -> {
-            dialog.dismiss();
-            showDownloadManager();
-        });
-        
-        // 取消按钮
-        view.findViewById(com.orange.playerlibrary.R.id.btn_cancel).setOnClickListener(v -> {
-            dialog.dismiss();
-        });
-        
-        // 确认下载按钮
-        view.findViewById(com.orange.playerlibrary.R.id.btn_download).setOnClickListener(v -> {
-            try {
-                // 使用单例获取下载管理器
-                com.orange.playerlibrary.download.SimpleDownloadManager downloadManager = 
-                    com.orange.playerlibrary.download.SimpleDownloadManager.getInstance(this);
-                
-                long downloadId = downloadManager.startDownload(
-                    mCurrentUrl,
-                    mCurrentTitle,
-                    "OrangePlayer 视频下载"
-                );
-                
-                if (downloadId != -1) {
-                    log("✓ 下载已开始");
-                    log("  下载ID: " + downloadId);
-                    log("  保存位置: Downloads/orangeplayer 文件夹");
-                    log("  可在下载管理中查看进度");
-                } else {
-                    log("✗ 下载失败");
-                }
-            } catch (Exception e) {
-                log("✗ 下载失败: " + e.getMessage());
-                e.printStackTrace();
-            }
-            dialog.dismiss();
-        });
-        
-        dialog.show();
-    }
-
-    /**
-     * 显示下载管理对话框
-     */
-    private void showDownloadManager() {
-        com.orange.playerlibrary.component.SimpleDownloadDialogView downloadDialog = 
-            new com.orange.playerlibrary.component.SimpleDownloadDialogView(this);
-        downloadDialog.setOnPlayLocalListener((filePath, item) -> {
-            if (filePath == null || filePath.isEmpty()) {
-                return;
-            }
-            String playUrl = filePath;
-            if (!playUrl.startsWith("file://") && !playUrl.startsWith("http")) {
-                playUrl = "file://" + playUrl;
-            }
-            String title = item != null && item.getTitle() != null && !item.getTitle().isEmpty()
-                    ? item.getTitle()
-                    : "已下载视频";
-            mVideoView.setUp(playUrl, false, title);
-            mVideoView.startPlayLogic();
-            log("▶ 播放本地视频: " + title);
-        });
-        downloadDialog.show();
-        log("📥 打开下载管理");
+        mCitrus.showCastPanel();
     }
 
     /**
      * 更多测试功能
      */
     private void showMoreTestDialog() {
-        String[] features = {
-            "测试循环播放",
-            "测试静音/恢复",
-            "测试亮度调节",
-            "测试音量调节",
-            "测试截图功能",
-            "测试播放信息"
-        };
-        
-        new AlertDialog.Builder(this)
-            .setTitle("更多测试功能")
-            .setItems(features, (dialog, which) -> {
-                switch (which) {
-                    case 0: // 循环播放
-                        boolean looping = !mVideoView.isLooping();
-                        mVideoView.setLooping(looping);
-                        log("🔁 循环播放: " + (looping ? "开启" : "关闭"));
-                        break;
-                    case 1: // 静音
-                        // 通过音量设置实现静音
-                        android.media.AudioManager audioManager = 
-                            (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
-                        int currentVolume = audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
-                        if (currentVolume > 0) {
-                            audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0);
-                            log("🔇 已静音");
-                        } else {
-                            int maxVolume = audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
-                            audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, maxVolume / 2, 0);
-                            log("🔊 已恢复音量");
-                        }
-                        break;
-                    case 2: // 亮度调节
-                        showBrightnessDialog();
-                        break;
-                    case 3: // 音量调节
-                        showVolumeDialog();
-                        break;
-                    case 4: // 截图
-                        captureScreenshot();
-                        break;
-                    case 5: // 播放信息
-                        showPlaybackInfo();
-                        break;
-                }
-            })
-            .show();
+        mCitrus.showDiagnosticsPanel();
     }
 
-    /**
-     * 亮度调节对话框
-     */
-    private void showBrightnessDialog() {
-        View dialogView = new android.widget.LinearLayout(this);
-        ((android.widget.LinearLayout) dialogView).setOrientation(android.widget.LinearLayout.VERTICAL);
-        ((android.widget.LinearLayout) dialogView).setPadding(50, 30, 50, 30);
-        
-        android.widget.TextView title = new android.widget.TextView(this);
-        title.setText("调节亮度");
-        title.setTextSize(18);
-        title.setPadding(0, 0, 0, 20);
-        ((android.widget.LinearLayout) dialogView).addView(title);
-        
-        android.widget.SeekBar seekBar = new android.widget.SeekBar(this);
-        seekBar.setMax(100);
-        
-        // 获取当前亮度
-        float brightness = getWindow().getAttributes().screenBrightness;
-        if (brightness < 0) brightness = 0.5f;
-        seekBar.setProgress((int) (brightness * 100));
-        
-        seekBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(android.widget.SeekBar seekBar, int progress, boolean fromUser) {
-                android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
-                lp.screenBrightness = progress / 100f;
-                getWindow().setAttributes(lp);
-            }
-            @Override
-            public void onStartTrackingTouch(android.widget.SeekBar seekBar) {}
-            @Override
-            public void onStopTrackingTouch(android.widget.SeekBar seekBar) {}
-        });
-        
-        ((android.widget.LinearLayout) dialogView).addView(seekBar);
-        
-        new AlertDialog.Builder(this)
-            .setView(dialogView)
-            .setPositiveButton("确定", null)
-            .show();
-    }
-
-    /**
-     * 音量调节对话框
-     */
-    private void showVolumeDialog() {
-        View dialogView = new android.widget.LinearLayout(this);
-        ((android.widget.LinearLayout) dialogView).setOrientation(android.widget.LinearLayout.VERTICAL);
-        ((android.widget.LinearLayout) dialogView).setPadding(50, 30, 50, 30);
-        
-        android.widget.TextView title = new android.widget.TextView(this);
-        title.setText("调节音量");
-        title.setTextSize(18);
-        title.setPadding(0, 0, 0, 20);
-        ((android.widget.LinearLayout) dialogView).addView(title);
-        
-        android.widget.SeekBar seekBar = new android.widget.SeekBar(this);
-        
-        android.media.AudioManager audioManager = 
-            (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
-        int maxVolume = audioManager.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
-        int currentVolume = audioManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
-        
-        seekBar.setMax(maxVolume);
-        seekBar.setProgress(currentVolume);
-        
-        seekBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(android.widget.SeekBar seekBar, int progress, boolean fromUser) {
-                audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, progress, 0);
-            }
-            @Override
-            public void onStartTrackingTouch(android.widget.SeekBar seekBar) {}
-            @Override
-            public void onStopTrackingTouch(android.widget.SeekBar seekBar) {}
-        });
-        
-        ((android.widget.LinearLayout) dialogView).addView(seekBar);
-        
-        new AlertDialog.Builder(this)
-            .setView(dialogView)
-            .setPositiveButton("确定", null)
-            .show();
-    }
-
-    /**
-     * 截图功能
-     */
-    private void captureScreenshot() {
-        log("📷 截图功能需要自行实现");
-        log("   提示: 可以使用 TextureView.getBitmap() 或 SurfaceView 截图");
-        new AlertDialog.Builder(this)
-            .setTitle("截图功能")
-            .setMessage("截图功能需要根据播放器渲染方式实现：\n\n" +
-                       "1. TextureView: 使用 getBitmap()\n" +
-                       "2. SurfaceView: 使用 PixelCopy API\n" +
-                       "3. 或使用第三方截图库")
-            .setPositiveButton("确定", null)
-            .show();
-    }
-
-    /**
-     * 显示播放信息
-     */
-    private void showPlaybackInfo() {
-        long currentPos = mVideoView.getCurrentPositionWhenPlaying();
-        long duration = mVideoView.getDuration();
-        int bufferPercentage = mVideoView.getBuffterPoint();
-        
-        String info = "播放信息：\n\n" +
-                     "标题: " + mCurrentTitle + "\n" +
-                     "URL: " + getShortUrl(mCurrentUrl) + "\n\n" +
-                     "当前位置: " + formatTime(currentPos) + "\n" +
-                     "总时长: " + formatTime(duration) + "\n" +
-                     "缓冲进度: " + bufferPercentage + "%\n" +
-                     "播放状态: " + (mVideoView.isPlaying() ? "播放中" : "暂停") + "\n" +
-                     "全屏状态: " + (mVideoView.isFullScreen() ? "全屏" : "普通") + "\n" +
-                     "循环播放: " + (mVideoView.isLooping() ? "开启" : "关闭");
-        
-        new AlertDialog.Builder(this)
-            .setTitle("播放信息")
-            .setMessage(info)
-            .setPositiveButton("确定", null)
-            .show();
-    }
-
-    // ===== 播放历史适配器 =====
-
-    private static class PlayHistoryAdapter extends RecyclerView.Adapter<PlayHistoryAdapter.ViewHolder> {
-
-        private final List<PlayHistory> mList;
-        private final OnItemClickListener mListener;
-
-        interface OnItemClickListener {
-            void onItemClick(PlayHistory history);
-
-            void onDeleteClick(PlayHistory history, int position);
-        }
-
-        PlayHistoryAdapter(List<PlayHistory> list, OnItemClickListener listener) {
-            mList = list;
-            mListener = listener;
-        }
-
-        @NonNull
-        @Override
-        public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            View view = LayoutInflater.from(parent.getContext())
-                    .inflate(R.layout.item_play_history, parent, false);
-            return new ViewHolder(view);
-        }
-
-        @Override
-        public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
-            PlayHistory history = mList.get(position);
-            holder.bind(history, mListener, position);
-        }
-
-        @Override
-        public int getItemCount() {
-            return mList.size();
-        }
-
-        static class ViewHolder extends RecyclerView.ViewHolder {
-            TextView tvTitle, tvPosition, tvTime;
-            ImageView ivThumbnail, btnDelete;
-
-            ViewHolder(@NonNull View itemView) {
-                super(itemView);
-                tvTitle = itemView.findViewById(R.id.tv_title);
-                tvPosition = itemView.findViewById(R.id.tv_position);
-                tvTime = itemView.findViewById(R.id.tv_time);
-                ivThumbnail = itemView.findViewById(R.id.iv_thumbnail);
-                btnDelete = itemView.findViewById(R.id.btn_delete);
-            }
-
-            void bind(PlayHistory history, OnItemClickListener listener, int position) {
-                // 标题
-                String title = history.getVideoTitle();
-                tvTitle.setText(title.isEmpty() ? "未命名视频" : title);
-
-                // 缩略图
-                String thumbnailBase64 = history.getThumbnailBase64();
-                if (thumbnailBase64 != null && !thumbnailBase64.isEmpty()) {
-                    try {
-                        byte[] bytes = android.util.Base64.decode(thumbnailBase64, android.util.Base64.NO_WRAP);
-                        android.graphics.Bitmap bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0,
-                                bytes.length);
-                        ivThumbnail.setImageBitmap(bitmap);
-                    } catch (Exception e) {
-                        ivThumbnail.setImageResource(android.R.drawable.ic_menu_gallery);
-                    }
-                } else {
-                    ivThumbnail.setImageResource(android.R.drawable.ic_menu_gallery);
-                }
-
-                // 播放位置和进度
-                tvPosition.setText(history.getFormattedPosition() + " / " + history.getFormattedDuration() + " ("
-                        + history.getProgressPercent() + "%)");
-
-                // 时间
-                tvTime.setText(getRelativeTime(history.getLastPlayTime()));
-
-                // 点击播放
-                itemView.setOnClickListener(v -> {
-                    if (listener != null) {
-                        listener.onItemClick(history);
-                    }
-                });
-
-                // 删除按钮
-                btnDelete.setOnClickListener(v -> {
-                    if (listener != null) {
-                        listener.onDeleteClick(history, position);
-                    }
-                });
-            }
-
-            private String getRelativeTime(long timestamp) {
-                long now = System.currentTimeMillis();
-                long diff = now - timestamp;
-
-                if (diff < 60 * 1000) {
-                    return "刚刚";
-                } else if (diff < 60 * 60 * 1000) {
-                    return (diff / (60 * 1000)) + "分钟前";
-                } else if (diff < 24 * 60 * 60 * 1000) {
-                    return (diff / (60 * 60 * 1000)) + "小时前";
-                } else if (diff < 7 * 24 * 60 * 60 * 1000) {
-                    return (diff / (24 * 60 * 60 * 1000)) + "天前";
-                } else {
-                    return new java.text.SimpleDateFormat("MM-dd", java.util.Locale.getDefault())
-                            .format(new java.util.Date(timestamp));
-                }
-            }
-        }
-    }
 }

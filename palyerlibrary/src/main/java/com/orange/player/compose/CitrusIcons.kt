@@ -132,6 +132,8 @@ internal enum class CitrusIcon(
         line = path(Bubble), accent = path("M11.6 9 L16.3 13.7 M11.6 13.7 L16.3 9")),
 
     // 二级面板与状态浮层。
+    Trash("删除", line = path("M3 6 H21 M6 6 L7 19 Q7.2 21 9 21 H15 Q17 21 17 19 L18 6 M9 6 V3 H15 V6"),
+        accent = path("M10 10 L10.5 17 M14 10 L13.5 17")),
     Close("关闭", line = path("M6 6 L18 18 M6 18 L18 6")),
     Chevron("进入", line = path("M9 5 L15.6 11.1 Q16.6 12 15.6 12.9 L9 19")),
     Tick("已完成", line = path("M4 12.2 L9.4 17.5 L20 6.5")),

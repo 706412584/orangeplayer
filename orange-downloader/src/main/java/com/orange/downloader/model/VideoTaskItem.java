@@ -12,7 +12,7 @@ public class VideoTaskItem implements Cloneable {
     private String mTitle;               //视频的标题
     private String mGroupName;           //下载分组的名称
     private long mDownloadCreateTime;    //下载创建的时间
-    private int mTaskState;              //当前任务的状态
+    private volatile int mTaskState;     // 下载线程写入，管理界面跨线程读取
     private String mMimeType;            // 视频url的mime type
     private String mFinalUrl;            //30x跳转之后的url
     private int mErrorCode;              //当前任务下载错误码
@@ -20,10 +20,10 @@ public class VideoTaskItem implements Cloneable {
     private M3U8 mM3U8;                  //M3U8结构,如果非M3U8,则为null
     private int mTotalTs;                //当前M3U8的总分片
     private int mCurTs;                  //当前M3U8已缓存的分片
-    private float mSpeed;                //当前下载速度, getSpeedString 函数可以将速度格式化
-    private float mPercent;              //当前下载百分比, 0 ~ 100,是浮点数
-    private long mDownloadSize;          //已下载大小, getDownloadSizeString 函数可以将大小格式化
-    private long mTotalSize;             //文件总大小, M3U8文件无法准确获知
+    private volatile float mSpeed;       //当前下载速度, getSpeedString 函数可以将速度格式化
+    private volatile float mPercent;     //当前下载百分比, 0 ~ 100,是浮点数
+    private volatile long mDownloadSize; //已下载大小, getDownloadSizeString 函数可以将大小格式化
+    private volatile long mTotalSize;    //文件总大小, M3U8文件无法准确获知
     private String mFileHash;            //文件名的md5
     private String mSaveDir;             //保存视频文件的文件目录名
     private boolean mIsCompleted;        //是否下载完成
@@ -31,7 +31,7 @@ public class VideoTaskItem implements Cloneable {
     private long mLastUpdateTime;        //上一次更新数据库的时间
     private String mFileName;            //文件名
     private String mFilePath;            //文件完整路径(包括文件名)
-    private boolean mPaused;
+    private volatile boolean mPaused;
     private String mRequestHeaders;      //请求头，JSON格式存储
 
     public VideoTaskItem(String url) {

@@ -23,7 +23,7 @@ import com.orange.playerlibrary.VideoEventManager.ControlAction.*
 @Composable
 internal fun Playback(p: CitrusPlayer) = with(p) {
     val portrait = mode == PORTRAIT_FULLSCREEN
-    val controls = (visible || state == STATE_IDLE) && page == null && !locked && video.isControllerVisibilityEnabled
+    val controls = (visible || state == STATE_IDLE) && page == null && !locked && !editingScanRegion && video.isControllerVisibilityEnabled
     val error = state == STATE_ERROR
     val end = state == STATE_PLAYBACK_COMPLETED
     val warning = state == MOBILE_WARNING
@@ -36,6 +36,11 @@ internal fun Playback(p: CitrusPlayer) = with(p) {
             fullscreen -> 122
             else -> 76
         })
+    }
+    if (editingScanRegion) {
+        ScanRegionEditor(p)
+        TaskOverlay(p)
+        return@with
     }
     Box(Modifier.fillMaxSize()) {
         if (state == STATE_IDLE) {
@@ -115,6 +120,12 @@ internal fun Playback(p: CitrusPlayer) = with(p) {
             }
         }
         if ((fullscreen || details == null) && page != null) FullPanel(p)
+        asrProgress?.let { (percent, status) ->
+            Label("语音字幕 $percent% · $status", 12, Orange, modifier = Modifier.align(Alignment.CenterEnd)
+                .widthIn(max = 180.dp).background(Night.copy(.9f), RoundedCornerShape(12.dp))
+                .clickable { open(Page.Voice) }.padding(10.dp))
+        }
+        TaskOverlay(p)
     }
 }
 
