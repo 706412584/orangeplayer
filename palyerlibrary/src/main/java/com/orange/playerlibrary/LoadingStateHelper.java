@@ -75,8 +75,9 @@ public class LoadingStateHelper {
      * 计算当前网速（字节/秒）
      */
     public long calculateSpeed() {
-        // 先尝试 GSY 的方法
-        long gsySpeed = GSYVideoManager.instance().getNetSpeed();
+        // 先尝试 GSY 的方法。普通 JVM 单测中的 android.jar 桩没有初始化 Looper，
+        // 此时跳过 GSY 采样，继续走系统流量统计兜底。
+        long gsySpeed = Looper.getMainLooper() == null ? 0L : GSYVideoManager.instance().getNetSpeed();
         if (gsySpeed > 0) {
             return gsySpeed;
         }

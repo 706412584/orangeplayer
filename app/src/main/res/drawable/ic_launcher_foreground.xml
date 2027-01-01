@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 橘瓣 2.0 的橙色果实：沿用播放页 Transport 的有机轮廓与暖色渐变。 -->
+    <path android:pathData="M51.22,36.33 C64.48,33.21 76.18,42.57 76.18,55.83 C76.18,71.43 64.48,80.79 50.44,80.79 C37.18,80.79 27.82,72.21 27.82,58.95 C27.82,44.91 37.18,35.55 51.22,36.33 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="35"
+                android:startY="33"
+                android:endX="66"
+                android:endY="78">
+                <item android:offset="0" android:color="#FFFFD084" />
+                <item android:offset="0.45" android:color="#FFFF9952" />
+                <item android:offset="1" android:color="#FFF35537" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M37.4,49.7 C39.4,43.3 44.2,39 50.4,37.8"
+        android:fillColor="#00000000"
+        android:strokeColor="#6BFFF5DF"
+        android:strokeWidth="2"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M32.5,62.85 Q34.84,75.33 49.66,76.89 Q37.18,73.77 32.5,62.85 Z"
+        android:fillColor="#75FFFAF2" />
+    <path android:pathData="M62.7,36.9 C64,31.4 67.5,28 72.7,27.8 C72,33.3 68.5,37.2 62.7,36.9 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="63"
+                android:startY="29"
+                android:endX="72"
+                android:endY="38">
+                <item android:offset="0" android:color="#FFFFE09B" />
+                <item android:offset="1" android:color="#FFF5A33D" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:pathData="M64.7,36.3 C66.9,33.1 69.1,30.8 71.3,29.1"
+        android:fillColor="#00000000"
+        android:strokeColor="#59A45C18"
+        android:strokeWidth="0.85"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M44.873,48.599 Q45.26,44.084 49.388,46.277 L63.32,54.533 Q66.803,56.726 62.804,58.919 L43.97,68.465 Q42.68,67.82 42.938,65.24 Z"
+        android:fillColor="#FF10111B" />
+</vector>
