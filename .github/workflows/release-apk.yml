@@ -161,12 +161,14 @@ jobs:
               'libswresample.so', 'libswscale.so', 'libtesseract.so', 'libtorrent4j.so',
               'libtranslate_jni.so',
           }
-          # libijkffmpeg.so 各 ABI 的 strip 上限（实测 strip 后 4.8~8.6MB，
-          # 未 strip 是 20~28MB；取略高于 strip 值、远低于未 strip 值）
+          # libijkffmpeg.so 各 ABI 的 strip 上限。
+          # GSYVideoPlayer v16 上游 so 已带 stripped 标记（NDK 重新构建），
+          # 实测 arm64 14,420,960 B / armeabi-v7a 11,059,528 B / x86_64 17,610,184 B；
+          # 取略高于实测值，仍低于未 strip 的 20~28MB，防止 AGP 静默跳过 strip。
           IJK_LIMIT = {
-              'arm64-v8a': 8 * 1024 * 1024,
-              'armeabi-v7a': 7 * 1024 * 1024,
-              'x86_64': 11 * 1024 * 1024,
+              'arm64-v8a': 15 * 1024 * 1024,
+              'armeabi-v7a': 12 * 1024 * 1024,
+              'x86_64': 18 * 1024 * 1024,
               'x86': 9 * 1024 * 1024,
           }
           z = zipfile.ZipFile(apk)
