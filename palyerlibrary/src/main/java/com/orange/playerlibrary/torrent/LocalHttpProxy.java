@@ -18,7 +18,11 @@ public class LocalHttpProxy {
 
     private static final String TAG = "LocalHttpProxy";
 
-    private final TorrentHandle mTorrent;
+    /**
+     * 构造时在 alert 线程里取一次保存目录并缓存：请求处理线程不能再去碰
+     * TorrentHandle 的 native 方法（与 alert 线程并发使用同一 handle 曾致 SIGSEGV）。
+     */
+    private final String mSavePath;
     private final AtomicBoolean mRunning = new AtomicBoolean(false);
 
     private ServerSocket mServerSocket;
@@ -26,7 +30,13 @@ public class LocalHttpProxy {
     private int mPort;
 
     public LocalHttpProxy(TorrentHandle torrent) {
-        mTorrent = torrent;
+        String path = null;
+        try {
+            // 1.2.x savePath() returns String
+            path = torrent.savePath();
+        } catch (Throwable ignored) {
+        }
+        mSavePath = path;
     }
 
     public void start() {
@@ -171,13 +181,8 @@ public class LocalHttpProxy {
     }
 
     private File getSaveDir() {
-        try {
-            // 1.2.x savePath() returns String
-            String p = mTorrent.savePath();
-            if (p != null) {
-                return new File(p);
-            }
-        } catch (Throwable ignored) {
+        if (mSavePath != null) {
+            return new File(mSavePath);
         }
         // fallback
         return new File("/");

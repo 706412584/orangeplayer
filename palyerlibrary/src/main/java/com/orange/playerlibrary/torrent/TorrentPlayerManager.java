@@ -29,7 +29,6 @@ public class TorrentPlayerManager implements AlertListener {
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
 
     private SessionManager mSession;
-    private TorrentHandle mCurrentTorrent;
     private LocalHttpProxy mHttpProxy;
     private PowerManager.WakeLock mWakeLock;
 
@@ -42,6 +41,14 @@ public class TorrentPlayerManager implements AlertListener {
     private volatile long mPendingFileSize;
     private volatile boolean mReadyNotified;
     private volatile int mTargetFileIndex = -1;  // 目标文件索引
+    /** 当前目标 torrent 的 infoHash（用于匹配 StateUpdateAlert 里的状态） */
+    private volatile org.libtorrent4j.Sha1Hash mTargetInfoHash;
+    /** 已请求 readPiece 等待落盘确认的 firstPiece（-1 表示无） */
+    private volatile int mPendingReadyPiece = -1;
+    /** 纯 Java 缓存的 torrent 文件信息：alert handle 会被释放，需要的数据提前拷出来 */
+    private volatile int mCachedPieceLength;
+    private volatile long[] mCachedFileSizes;
+    private volatile String[] mCachedFileNames;
     private Thread mProgressMonitorThread;  // 进度监控线程
 
     public interface TorrentCallback {
@@ -197,6 +204,7 @@ public class TorrentPlayerManager implements AlertListener {
                 Log.d(TAG, "loadTorrent: creating TorrentInfo from file...");
                 TorrentInfo torrentInfo = new TorrentInfo(torrentFile);
                 Log.d(TAG, "loadTorrent: TorrentInfo created, name=" + torrentInfo.name() + ", numFiles=" + torrentInfo.numFiles());
+                cacheTorrentInfo(torrentInfo);
 
                 int fileIndex = getLargestFileIndex(torrentInfo);
                 String filePath = torrentInfo.files().filePath(fileIndex);  // 使用 filePath 获取完整路径（如 BDMV/STREAM/00001.m2ts）
@@ -206,6 +214,7 @@ public class TorrentPlayerManager implements AlertListener {
 
                 mPendingFileName = filePath;  // 使用完整路径而不是文件名
                 mPendingFileSize = fileSize;
+                mTargetInfoHash = torrentInfo.infoHash();
 
                 // jlibtorrent 1.2.x: download() returns void; TorrentHandle is delivered via AddTorrentAlert
                 Log.d(TAG, "loadTorrent: calling mSession.download()...");
@@ -246,8 +255,7 @@ public class TorrentPlayerManager implements AlertListener {
                 }
                 
                 Log.d(TAG, "loadTorrent: torrent handle is valid, processing...");
-                mCurrentTorrent = handle;
-                
+
                 // 添加公共 tracker 到 torrent（国际 + 国内）
                 // 这些 tracker 可以帮助快速找到 peers
                 String[] publicTrackers = {
@@ -308,7 +316,7 @@ public class TorrentPlayerManager implements AlertListener {
                 // 启动 HTTP 代理，但不立即通知 ready
                 // 等待目标文件的第一个 piece 下载完成后再通知
                 mTargetFileIndex = fileIndex;
-                startHttpProxy(filePath);
+                startHttpProxy(handle, filePath);
                 Log.d(TAG, "loadTorrent: HTTP proxy started, waiting for first piece of target file...");
                 
                 // 启动进度监控线程
@@ -426,6 +434,7 @@ public class TorrentPlayerManager implements AlertListener {
                 
                 TorrentInfo torrentInfo = new TorrentInfo(data);
                 Log.d(TAG, "loadMagnet: torrentInfo created, name=" + torrentInfo.name());
+                cacheTorrentInfo(torrentInfo);
 
                 int fileIndex = getLargestFileIndex(torrentInfo);
                 String filePath = torrentInfo.files().filePath(fileIndex);  // 使用 filePath 获取完整路径（如 BDMV/STREAM/00001.m2ts）
@@ -434,6 +443,7 @@ public class TorrentPlayerManager implements AlertListener {
 
                 mPendingFileName = filePath;  // 使用完整路径而不是文件名
                 mPendingFileSize = fileSize;
+                mTargetInfoHash = torrentInfo.infoHash();
                 Log.d(TAG, "loadMagnet: largest file index=" + fileIndex + ", path=" + filePath + ", name=" + fileName + ", size=" + fileSize);
 
                 // jlibtorrent 1.2.x: download() returns void; TorrentHandle is delivered via AddTorrentAlert
@@ -460,9 +470,10 @@ public class TorrentPlayerManager implements AlertListener {
             mHttpProxy.stop();
             mHttpProxy = null;
         }
-        mCurrentTorrent = null;
+        mTargetInfoHash = null;
+        mPendingReadyPiece = -1;
         mReadyNotified = false;
-        
+
         // 释放 WakeLock
         releaseWakeLock();
         
@@ -470,13 +481,31 @@ public class TorrentPlayerManager implements AlertListener {
         stopForegroundService();
     }
 
-    private void startHttpProxy(String fileName) {
+    private void startHttpProxy(TorrentHandle handle, String fileName) {
         if (mHttpProxy != null) {
             mHttpProxy.stop();
         }
-        mHttpProxy = new LocalHttpProxy(mCurrentTorrent);
+        mHttpProxy = new LocalHttpProxy(handle);
         mHttpProxy.start();
         Log.d(TAG, "http proxy started: " + mHttpProxy.getPort());
+    }
+
+    /**
+     * 把 TorrentInfo 里的文件/分片信息拷成纯 Java 数据。
+     * alert 的 handle 只是指向 alert 内部成员的非拥有指针，alert 释放后就悬空，
+     * 所以后续（跨 alert 的）计算只能用这份缓存，不能再去调 torrentFile()。
+     */
+    private void cacheTorrentInfo(TorrentInfo torrentInfo) {
+        int numFiles = torrentInfo.numFiles();
+        long[] sizes = new long[numFiles];
+        String[] names = new String[numFiles];
+        for (int i = 0; i < numFiles; i++) {
+            sizes[i] = torrentInfo.files().fileSize(i);
+            names[i] = torrentInfo.files().fileName(i);
+        }
+        mCachedPieceLength = torrentInfo.pieceLength();
+        mCachedFileSizes = sizes;
+        mCachedFileNames = names;
     }
 
     private int getLargestFileIndex(TorrentInfo torrentInfo) {
@@ -495,10 +524,17 @@ public class TorrentPlayerManager implements AlertListener {
 
     @Override
     public int[] types() {
-        // Listen to all alert types by returning empty array
-        // jlibtorrent 1.2.0.x will send all alerts
-        Log.d(TAG, "types() called - listening to all alert types");
-        return new int[0];
+        // 显式列出要订阅的 alert 类型。libtorrent4j 2.x 的语义：
+        //  - 返回 null 只是注册成"通配" listener；空数组 new int[0] 是"订阅 0 种"（永远收不到任何 alert）
+        //  - STATE_UPDATE 属于 special type（SessionManager.isSpecialType），不走通配分发，
+        //    必须按类型显式订阅，否则收不到每秒的进度快照（StateUpdateAlert）
+        return new int[] {
+                org.libtorrent4j.alerts.AlertType.ADD_TORRENT.swig(),
+                org.libtorrent4j.alerts.AlertType.PIECE_FINISHED.swig(),
+                org.libtorrent4j.alerts.AlertType.READ_PIECE.swig(),
+                org.libtorrent4j.alerts.AlertType.STATE_UPDATE.swig(),
+                org.libtorrent4j.alerts.AlertType.TORRENT_FINISHED.swig(),
+        };
     }
 
     @Override
@@ -507,6 +543,22 @@ public class TorrentPlayerManager implements AlertListener {
         // Log all alerts for debugging
         if (!(alertType.equals("StateUpdateAlert") || alertType.equals("StatsAlert"))) {
             Log.d(TAG, "alert: " + alertType + " - " + alert.message());
+        }
+
+        if (alert instanceof org.libtorrent4j.alerts.StateUpdateAlert) {
+            handleStateUpdate((org.libtorrent4j.alerts.StateUpdateAlert) alert);
+            return;
+        }
+
+        if (alert instanceof org.libtorrent4j.alerts.ReadPieceAlert) {
+            org.libtorrent4j.alerts.ReadPieceAlert rpa = (org.libtorrent4j.alerts.ReadPieceAlert) alert;
+            if (!mReadyNotified && rpa.piece() == mPendingReadyPiece) {
+                Log.d(TAG, "alert: ReadPieceAlert piece=" + rpa.piece()
+                        + ", size=" + rpa.size() + ", error=" + rpa.error()
+                        + " -> piece data on disk, notifying ready");
+                notifyTorrentReady();
+            }
+            return;
         }
 
         if (alert instanceof AddTorrentAlert) {
@@ -524,11 +576,14 @@ public class TorrentPlayerManager implements AlertListener {
                     return;
                 }
 
-                mCurrentTorrent = handle;
+                // 不能把 alert.handle() 存到字段：它是非拥有指针（swigCMemOwn=false），
+                // 指向 alert 内部成员，alert 释放后变成悬空引用（真机 SIGSEGV/SIGABRT）
+                // 本回调内用局部 handle 即可；需要跨 alert 的数据用 cacheTorrentInfo 拷贝。
 
                 // Get file info from torrent handle
                 TorrentInfo torrentInfo = handle.torrentFile();
                 if (torrentInfo != null) {
+                    cacheTorrentInfo(torrentInfo);
                     int fileIndex = getLargestFileIndex(torrentInfo);
                     String filePath = torrentInfo.files().filePath(fileIndex);  // 使用 filePath 获取完整路径（如 BDMV/STREAM/00001.m2ts）
                     String fileName = torrentInfo.files().fileName(fileIndex);  // 文件名（如 00001.m2ts）
@@ -559,7 +614,7 @@ public class TorrentPlayerManager implements AlertListener {
                     
                     // 启动 HTTP 代理，但不立即通知 ready
                     // 等待目标文件的第一个 piece 下载完成后再通知
-                    startHttpProxy(filePath);
+                    startHttpProxy(handle, filePath);
                     Log.d(TAG, "alert: HTTP proxy started, waiting for first piece of target file...");
                     
                     // 启动进度监控线程
@@ -575,73 +630,64 @@ public class TorrentPlayerManager implements AlertListener {
         if (alert instanceof PieceFinishedAlert) {
             PieceFinishedAlert pieceAlert = (PieceFinishedAlert) alert;
             int pieceIndex = pieceAlert.pieceIndex();
-            
-            // 详细日志：每个 piece 下载完成
-            if (mCurrentTorrent != null) {
+            long[] fileSizes = mCachedFileSizes;
+            int pieceLength = mCachedPieceLength;
+
+            // 详细日志：每个 piece 下载完成。
+            // 数据来自 cacheTorrentInfo() 的纯 Java 缓存 —— 不再调 mCurrentTorrent.torrentFile()：
+            // AddTorrentAlert 的 handle 是非拥有指针，alert 释放后再用会 SIGSEGV/SIGABRT。
+            if (fileSizes != null && pieceLength > 0) {
                 try {
-                    TorrentInfo torrentInfo = mCurrentTorrent.torrentFile();
-                    if (torrentInfo != null) {
-                        int pieceLength = torrentInfo.pieceLength();
-                        
-                        // 计算这个 piece 属于哪个文件
-                        long pieceOffset = (long) pieceIndex * pieceLength;
-                        long currentOffset = 0;
-                        int fileIndex = -1;
-                        for (int i = 0; i < torrentInfo.numFiles(); i++) {
-                            long fileSize = torrentInfo.files().fileSize(i);
-                            if (pieceOffset >= currentOffset && pieceOffset < currentOffset + fileSize) {
-                                fileIndex = i;
-                                break;
-                            }
-                            currentOffset += fileSize;
+                    // 计算这个 piece 属于哪个文件
+                    long pieceOffset = (long) pieceIndex * pieceLength;
+                    long currentOffset = 0;
+                    int fileIndex = -1;
+                    for (int i = 0; i < fileSizes.length; i++) {
+                        long fileSize = fileSizes[i];
+                        if (pieceOffset >= currentOffset && pieceOffset < currentOffset + fileSize) {
+                            fileIndex = i;
+                            break;
                         }
-                        
-                        if (fileIndex >= 0) {
-                            String fileName = torrentInfo.files().fileName(fileIndex);
-                            Log.d(TAG, "alert: piece " + pieceIndex + " downloaded, belongs to file[" + fileIndex + "]: " + fileName);
-                            
-                            // 如果是目标文件的 piece，额外标记
-                            if (fileIndex == mTargetFileIndex) {
-                                Log.d(TAG, "alert: ★★★ TARGET FILE piece downloaded! piece=" + pieceIndex + " ★★★");
-                            }
+                        currentOffset += fileSize;
+                    }
+
+                    if (fileIndex >= 0) {
+                        String fileName = mCachedFileNames != null && fileIndex < mCachedFileNames.length
+                                ? mCachedFileNames[fileIndex] : ("file[" + fileIndex + "]");
+                        Log.d(TAG, "alert: piece " + pieceIndex + " downloaded, belongs to file[" + fileIndex + "]: " + fileName);
+
+                        // 如果是目标文件的 piece，额外标记
+                        if (fileIndex == mTargetFileIndex) {
+                            Log.d(TAG, "alert: ★★★ TARGET FILE piece downloaded! piece=" + pieceIndex + " ★★★");
                         }
                     }
                 } catch (Throwable t) {
                     Log.w(TAG, "alert: failed to identify piece file", t);
                 }
             }
-            
+
             // 检查是否是目标文件的第一个 piece（用于触发 onReady）
-            if (!mReadyNotified && mTargetFileIndex >= 0 && mCurrentTorrent != null) {
+            if (!mReadyNotified && mTargetFileIndex >= 0
+                    && fileSizes != null && pieceLength > 0
+                    && mTargetFileIndex < fileSizes.length) {
                 try {
-                    TorrentInfo torrentInfo = mCurrentTorrent.torrentFile();
-                    if (torrentInfo != null) {
-                        // 获取目标文件的起始和结束 piece 索引
-                        long fileOffset = 0;
-                        for (int i = 0; i < mTargetFileIndex; i++) {
-                            fileOffset += torrentInfo.files().fileSize(i);
-                        }
-                        long fileSize = torrentInfo.files().fileSize(mTargetFileIndex);
-                        int pieceLength = torrentInfo.pieceLength();
-                        
-                        int firstPiece = (int) (fileOffset / pieceLength);
-                        int lastPiece = (int) ((fileOffset + fileSize - 1) / pieceLength);
-                        
-                        // 检查当前 piece 是否属于目标文件
-                        if (pieceIndex >= firstPiece && pieceIndex <= lastPiece) {
-                            Log.d(TAG, "alert: ★★★ FIRST piece of target file downloaded, triggering onReady! piece=" + pieceIndex + " ★★★");
-                            
-                            // 目标文件的第一个 piece 下载完成，通知 ready
-                            String filePath = mPendingFileName;
-                            long targetFileSize = mPendingFileSize;
-                            if (filePath != null && mHttpProxy != null) {
-                                String proxyUrl = mHttpProxy.getUrl(filePath);
-                                mReadyNotified = true;
-                                String displayName = filePath.contains("/") ? filePath.substring(filePath.lastIndexOf("/") + 1) : filePath;
-                                Log.d(TAG, "alert: notifying ready, proxyUrl=" + proxyUrl + ", displayName=" + displayName);
-                                notifyReady(proxyUrl, displayName, targetFileSize);
-                            }
-                        }
+                    // 获取目标文件的起始 piece 索引
+                    long fileOffset = 0;
+                    for (int i = 0; i < mTargetFileIndex; i++) {
+                        fileOffset += fileSizes[i];
+                    }
+
+                    int firstPiece = (int) (fileOffset / pieceLength);
+
+                    // 必须等目标文件的第一个 piece 下载且落盘可读才触发 ready：
+                    // 1) 任意 piece 完成就起播 → 文件头还没数据（IJK -10000）
+                    // 2) piece_finished 是在写盘前发的（异步磁盘 I/O），所以先 readPiece()，
+                    //    等 ReadPieceAlert 回来（说明该 piece 已在存储里可读）再通知 ready
+                    if (pieceIndex == firstPiece) {
+                        Log.d(TAG, "alert: ★★★ FIRST piece of target file downloaded! piece=" + pieceIndex + " ★★★");
+                        mPendingReadyPiece = firstPiece;
+                        pieceAlert.handle().readPiece(firstPiece);
+                        Log.d(TAG, "alert: readPiece() requested, waiting ReadPieceAlert before ready");
                     }
                 } catch (Throwable t) {
                     Log.e(TAG, "alert: PieceFinishedAlert handling failed", t);
@@ -655,6 +701,20 @@ public class TorrentPlayerManager implements AlertListener {
             // TODO: finished callback
             return;
         }
+    }
+
+    /** 代理就绪：通知上层用本地 HTTP 代理地址起播 */
+    private void notifyTorrentReady() {
+        String filePath = mPendingFileName;
+        long targetFileSize = mPendingFileSize;
+        if (filePath == null || mHttpProxy == null) {
+            return;
+        }
+        String proxyUrl = mHttpProxy.getUrl(filePath);
+        mReadyNotified = true;
+        String displayName = filePath.contains("/") ? filePath.substring(filePath.lastIndexOf("/") + 1) : filePath;
+        Log.d(TAG, "alert: notifying ready, proxyUrl=" + proxyUrl + ", displayName=" + displayName);
+        notifyReady(proxyUrl, displayName, targetFileSize);
     }
 
     private void notifyReady(String proxyUrl, String fileName, long fileSize) {
@@ -713,53 +773,29 @@ public class TorrentPlayerManager implements AlertListener {
     }
 
     /**
-     * 启动进度监控线程，每 1 秒输出一次下载状态并通知回调
+     * 进度监控线程：只负责每秒触发 libtorrent 发 StateUpdateAlert。
+     *
+     * <p>不能在这个线程里直接调 TorrentHandle 的 native 方法：alert 线程与
+     * 本线程并发使用同一个 swig handle，真机上曾以 SIGSEGV
+     * （{@code torrent_handle.is_valid}）崩溃。状态快照改在 alert 线程里
+     * 从 {@link org.libtorrent4j.alerts.StateUpdateAlert} 处理。
      */
     private synchronized void startProgressMonitor() {
         if (mProgressMonitorThread != null) {
             return;
         }
-        
+
         mProgressMonitorThread = new Thread(() -> {
             Log.d(TAG, "ProgressMonitor: started");
             try {
-                while (!Thread.currentThread().isInterrupted() && mCurrentTorrent != null) {
-                    Thread.sleep(1000); // 每 1 秒检查一次
-                    
-                    if (mCurrentTorrent == null || !mCurrentTorrent.isValid()) {
-                        break;
-                    }
-                    
+                while (!Thread.currentThread().isInterrupted() && mTargetInfoHash != null) {
+                    Thread.sleep(1000); // 每 1 秒触发一次状态快照
                     try {
-                        TorrentInfo torrentInfo = mCurrentTorrent.torrentFile();
-                        if (torrentInfo == null) {
-                            continue;
+                        if (mSession != null) {
+                            mSession.postTorrentUpdates();
                         }
-                        
-                        // 获取整体下载进度
-                        org.libtorrent4j.TorrentStatus status = mCurrentTorrent.status();
-                        long totalWanted = status.totalWanted();
-                        long totalWantedDone = status.totalWantedDone();
-                        int progress = totalWanted > 0 ? (int) (totalWantedDone * 100 / totalWanted) : 0;
-                        long downloadRate = status.downloadRate();
-                        long uploadRate = status.uploadRate();
-                        
-                        Log.d(TAG, "ProgressMonitor: overall progress=" + progress + "%, downloaded=" + 
-                                formatBytes(totalWantedDone) + "/" + formatBytes(totalWanted) + 
-                                ", speed=" + formatBytes(downloadRate) + "/s");
-                        
-                        // 通知下载进度回调（用于显示网速和进度）
-                        final int finalProgress = progress;
-                        final long finalDownloadRate = downloadRate;
-                        final long finalUploadRate = uploadRate;
-                        mMainHandler.post(() -> {
-                            if (mCallback != null) {
-                                mCallback.onDownloadProgress(finalProgress, finalDownloadRate, finalUploadRate);
-                            }
-                        });
-                        
                     } catch (Throwable t) {
-                        Log.w(TAG, "ProgressMonitor: failed to get status", t);
+                        Log.w(TAG, "ProgressMonitor: failed to post torrent updates", t);
                     }
                 }
             } catch (InterruptedException e) {
@@ -767,8 +803,44 @@ public class TorrentPlayerManager implements AlertListener {
             }
             Log.d(TAG, "ProgressMonitor: stopped");
         }, "TorrentProgressMonitor");
-        
+
         mProgressMonitorThread.start();
+    }
+
+    /**
+     * 在 alert 线程里处理每秒的状态快照：匹配目标 torrent，回调下载进度。
+     */
+    private void handleStateUpdate(org.libtorrent4j.alerts.StateUpdateAlert alert) {
+        org.libtorrent4j.Sha1Hash target = mTargetInfoHash;
+        if (target == null) {
+            return;
+        }
+        try {
+            String targetHex = target.toHex();
+            for (org.libtorrent4j.TorrentStatus status : alert.status()) {
+                org.libtorrent4j.InfoHash hashes = status.getInfoHashes();
+                String best = hashes != null && hashes.getBest() != null ? hashes.getBest().toHex() : null;
+                if (best == null || !best.equalsIgnoreCase(targetHex)) {
+                    continue;
+                }
+                long totalWanted = status.totalWanted();
+                long totalWantedDone = status.totalWantedDone();
+                int progress = totalWanted > 0 ? (int) (totalWantedDone * 100 / totalWanted) : 0;
+                long downloadRate = status.downloadRate();
+                long uploadRate = status.uploadRate();
+                Log.d(TAG, "ProgressMonitor: overall progress=" + progress + "%, downloaded=" +
+                        formatBytes(totalWantedDone) + "/" + formatBytes(totalWanted) +
+                        ", speed=" + formatBytes(downloadRate) + "/s");
+                mMainHandler.post(() -> {
+                    if (mCallback != null) {
+                        mCallback.onDownloadProgress(progress, downloadRate, uploadRate);
+                    }
+                });
+                break;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "ProgressMonitor: failed to read status", t);
+        }
     }
 
     /**
