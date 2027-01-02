@@ -28,7 +28,9 @@ public class TorrentDelegate {
 
     private final Context mContext;
     private ViewCallback mViewCallback;
-    private boolean mPendingLoad = false;
+    private volatile boolean mPendingLoad = false;
+    /** 当前种子播放的代理地址：用于区分「切到别的视频」与「内部用代理地址重新 setUp」 */
+    private volatile String mCurrentProxyUrl;
 
     public TorrentDelegate(Context context) {
         mContext = context.getApplicationContext();
@@ -43,6 +45,21 @@ public class TorrentDelegate {
      */
     public boolean isPendingLoad() {
         return mPendingLoad;
+    }
+
+    /**
+     * 是否有种子任务在进行（加载中或已在播代理地址）
+     */
+    public boolean isActive() {
+        return mPendingLoad || mCurrentProxyUrl != null;
+    }
+
+    /**
+     * url 是否是当前种子播放使用的回环代理地址
+     */
+    public boolean isTorrentPlaybackUrl(String url) {
+        String current = mCurrentProxyUrl;
+        return current != null && current.equals(url);
     }
 
     /**
@@ -64,6 +81,7 @@ public class TorrentDelegate {
         }
 
         mPendingLoad = true;
+        mCurrentProxyUrl = null;
 
         File saveDir = TorrentSupport.defaultSaveDir(mContext);
         String cleanUrl = TorrentSupport.extractMagnetUrl(url);
@@ -102,6 +120,7 @@ public class TorrentDelegate {
                     @Override
                     public void onReady(String proxyUrl, String fileName, long fileSize) {
                         mPendingLoad = false;
+                        mCurrentProxyUrl = proxyUrl;
                         if (mViewCallback != null) {
                             mViewCallback.onTorrentReady(proxyUrl, fileName, fileSize);
                         }
@@ -178,6 +197,7 @@ public class TorrentDelegate {
             @Override
             public void onReady(String proxyUrl, String fileName, long fileSize) {
                 mPendingLoad = false;
+                mCurrentProxyUrl = proxyUrl;
                 if (mViewCallback != null) {
                     mViewCallback.onTorrentReady(proxyUrl, fileName, fileSize);
                 }
@@ -234,6 +254,7 @@ public class TorrentDelegate {
      */
     public void stop() {
         mPendingLoad = false;
+        mCurrentProxyUrl = null;
         TorrentPlayerManager.getInstance(mContext).stop();
     }
 }

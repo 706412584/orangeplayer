@@ -1,5 +1,6 @@
 package com.orange.playerlibrary.torrent;
 
+import android.net.Uri;
 import android.util.Log;
 
 import org.libtorrent4j.TorrentHandle;
@@ -9,6 +10,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Locale;
@@ -18,6 +20,11 @@ public class LocalHttpProxy {
 
     private static final String TAG = "LocalHttpProxy";
 
+    /** 查询某 piece 是否已下载（由 TorrentPlayerManager 维护纯 Java 位图，不碰 native） */
+    public interface PieceAvailability {
+        boolean isPieceAvailable(int pieceIndex);
+    }
+
     /**
      * 构造时在 alert 线程里取一次保存目录并缓存：请求处理线程不能再去碰
      * TorrentHandle 的 native 方法（与 alert 线程并发使用同一 handle 曾致 SIGSEGV）。
@@ -25,11 +32,19 @@ public class LocalHttpProxy {
     private final String mSavePath;
     private final AtomicBoolean mRunning = new AtomicBoolean(false);
 
+    /** 当前播放的目标文件（与请求路径匹配后才按 piece 位图阻塞等待） */
+    private final String mTargetPath;
+    /** 目标文件在 torrent 字节流中的起始偏移 */
+    private final long mFileOffset;
+    private final int mPieceLength;
+    private final PieceAvailability mAvailability;
+
     private ServerSocket mServerSocket;
     private Thread mThread;
     private int mPort;
 
-    public LocalHttpProxy(TorrentHandle torrent) {
+    public LocalHttpProxy(TorrentHandle torrent, String targetPath, long fileOffset,
+                          int pieceLength, PieceAvailability availability) {
         String path = null;
         try {
             // 1.2.x savePath() returns String
@@ -37,12 +52,20 @@ public class LocalHttpProxy {
         } catch (Throwable ignored) {
         }
         mSavePath = path;
+        mTargetPath = targetPath;
+        mFileOffset = fileOffset;
+        mPieceLength = pieceLength;
+        mAvailability = availability;
     }
 
     public void start() {
         if (mRunning.get()) return;
         try {
-            mServerSocket = new ServerSocket(0);
+            // 只监听回环地址：否则局域网内任何设备都能访问正在下载的视频。
+            // 必须显式用 IPv4 127.0.0.1：Android 上 getLoopbackAddress() 可能回 ::1，
+            // 而播放器连的 URL 是 127.0.0.1（IPv4），会 Connection refused。
+            mServerSocket = new ServerSocket(0, 50,
+                    InetAddress.getByAddress(new byte[]{127, 0, 0, 1}));
             mPort = mServerSocket.getLocalPort();
             mRunning.set(true);
             mThread = new Thread(this::loop, "TorrentHttpProxy");
@@ -72,7 +95,8 @@ public class LocalHttpProxy {
     }
 
     public String getUrl(String fileName) {
-        return "http://127.0.0.1:" + mPort + "/" + fileName;
+        // 路径段要编码：文件名含空格/中文/括号时直接拼进 URL 会破坏 HTTP 请求行
+        return "http://127.0.0.1:" + mPort + "/" + Uri.encode(fileName, "/");
     }
 
     private void loop() {
@@ -107,8 +131,9 @@ public class LocalHttpProxy {
             }
 
             String method = first[0];
-            String path = first[1];
-            if (path.startsWith("/")) path = path.substring(1);
+            String encodedPath = first[1];
+            if (encodedPath.startsWith("/")) encodedPath = encodedPath.substring(1);
+            String path = Uri.decode(encodedPath);
 
             long rangeStart = 0;
             long rangeEnd = -1;
@@ -143,6 +168,11 @@ public class LocalHttpProxy {
             if (rangeEnd >= fileSize) rangeEnd = fileSize - 1;
             long contentLength = rangeEnd - rangeStart + 1;
 
+            // 目标文件在边下边播时按 piece 位图阻塞等待未下载区间；
+            // 其他文件（字幕等）不经过这道闸门
+            boolean gated = mAvailability != null && mPieceLength > 0
+                    && mTargetPath != null && mTargetPath.equals(path);
+
             String header;
             if (hasRange) {
                 header = String.format(Locale.US,
@@ -165,7 +195,7 @@ public class LocalHttpProxy {
             output.write(header.getBytes());
 
             if (!"HEAD".equalsIgnoreCase(method)) {
-                sendFile(output, file, rangeStart, contentLength);
+                sendFile(output, file, rangeStart, contentLength, gated);
             }
 
             output.flush();
@@ -204,21 +234,57 @@ public class LocalHttpProxy {
         return sb.toString();
     }
 
-    private void sendFile(OutputStream output, File file, long start, long length) throws IOException {
+    private void sendFile(OutputStream output, File file, long start, long length, boolean gated)
+            throws IOException {
         RandomAccessFile raf = new RandomAccessFile(file, "r");
         try {
             raf.seek(start);
             byte[] buffer = new byte[8192];
             long remaining = length;
+            long filePos = start;
             while (remaining > 0 && mRunning.get()) {
                 int toRead = (int) Math.min(buffer.length, remaining);
+                if (gated && !waitForAvailable(filePos, toRead)) {
+                    break; // 已停止
+                }
                 int read = raf.read(buffer, 0, toRead);
                 if (read <= 0) break;
                 output.write(buffer, 0, read);
                 remaining -= read;
+                filePos += read;
             }
         } finally {
             raf.close();
         }
+    }
+
+    /**
+     * 阻塞直到该文件区间对应的 torrent piece 都已下载完成；已停止时返回 false。
+     * 以前未下载区域是 sparse 文件里的 0，播放器会读到假数据（mp4 moov 找不到等）。
+     */
+    private boolean waitForAvailable(long filePos, long len) {
+        long from = mFileOffset + filePos;
+        long to = from + len - 1;
+        int firstPiece = (int) (from / mPieceLength);
+        int lastPiece = (int) (to / mPieceLength);
+        while (mRunning.get()) {
+            boolean allAvailable = true;
+            for (int p = firstPiece; p <= lastPiece; p++) {
+                if (!mAvailability.isPieceAvailable(p)) {
+                    allAvailable = false;
+                    break;
+                }
+            }
+            if (allAvailable) {
+                return true;
+            }
+            try {
+                Thread.sleep(30);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
     }
 }

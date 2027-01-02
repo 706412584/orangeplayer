@@ -81,7 +81,7 @@ internal fun Playback(p: CitrusPlayer) = with(p) {
         if (loading) {
             Column(Modifier.align(Alignment.Center).background(Night.copy(.84f), RoundedCornerShape(20.dp)).padding(15.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                Label(when (state) {
+                Label(loadingText ?: when (state) {
                     STATE_STARTSNIFFING -> "正在嗅探视频…"
                     STATE_M3U8_AD_REMOVAL -> "正在处理播放源…"
                     STATE_BUFFERING -> "正在缓冲…"

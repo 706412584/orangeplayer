@@ -50,6 +50,8 @@ class CitrusPlayer @JvmOverloads constructor(
     internal val prefs = PlayerSettingsManager.getInstance(video.context)
     internal val subtitles get() = controller.subtitleManager
     internal var state by mutableIntStateOf(video.playState)
+    /** 加载层自定义文案（磁力解析/种子下载进度等）；null 时回退到按状态的内置文案 */
+    internal var loadingText by mutableStateOf<String?>(null)
     internal var mode by mutableIntStateOf(video.fullscreenHelper.mode)
     internal var visible by mutableStateOf(true)
     internal var locked by mutableStateOf(false)
@@ -278,6 +280,7 @@ class CitrusPlayer @JvmOverloads constructor(
     fun showNotice(title: String, text: String) = showConfirmation(title, text, "知道了", Runnable { })
     fun showScanRegionEditor() { closePanels(); editingScanRegion = true }
     fun updateAsrProgress(percent: Int, hint: String) { if (!disposed) asrProgress = percent.coerceIn(0, 100) to hint }
+    fun updateLoadingText(text: String?) { if (!disposed) loadingText = text }
     fun hideAsrProgress() { asrProgress = null }
 
     internal fun downloadLanguage(pack: com.orange.playerlibrary.ocr.LanguagePackManager.LanguagePack) {

@@ -244,7 +244,10 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
 
             @Override
             public void onTorrentError(String error) {
+                android.util.Log.e(TAG, "onTorrentError: " + error);
                 setCustomLoadingText(null);
+                // 之前只清文案，状态还停在 PREPARING，界面会永远转圈
+                setOrangePlayState(PlayerConstants.STATE_ERROR);
             }
 
             @Override
@@ -257,7 +260,9 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
 
             @Override
             public void onTorrentLoadingProgress(int elapsedSeconds, int totalSeconds) {
-                // 可以在这里更新加载进度 UI
+                int percent = (int) (elapsedSeconds * 100.0 / Math.max(1, totalSeconds));
+                setCustomLoadingText(String.format("读取种子文件中 %d/%ds (%d%%)",
+                        elapsedSeconds, totalSeconds, percent));
             }
 
             @Override
@@ -267,7 +272,11 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
 
             @Override
             public void onTorrentDownloadProgress(int progress, long downloadSpeed, long uploadSpeed) {
-                // 可以在这里更新下载进度 UI
+                // 已经 onReady 起播后不再覆盖加载文案
+                if (mTorrentDelegate == null || !mTorrentDelegate.isPendingLoad()) {
+                    return;
+                }
+                setCustomLoadingText("下载中 " + progress + "% · " + formatSpeed(downloadSpeed));
             }
         });
 
@@ -1315,6 +1324,8 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
     @Override
     public boolean setUp(String url, boolean cacheWithPlay, String title) {
         android.util.Log.d(TAG, "setUp() called with url=" + url);
+        stopTorrentIfSwitchingTo(url);
+        setCustomLoadingText(null);
         mVideoHeaders = null;
         clearM3U8AdRemovalState();
         // 记录调用方原始播放源（clear 之后写，否则会被清掉）。后续内部会把播放地址
@@ -1400,6 +1411,18 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
 
     public void stopTorrent() {
         mTorrentDelegate.stop();
+    }
+
+    /**
+     * 切到别的播放源时停掉还在跑的种子任务（下载/代理/前台服务）。
+     * 种子自己用回环代理地址重新 setUp（起播、换核）时不能停。
+     */
+    private void stopTorrentIfSwitchingTo(String url) {
+        if (mTorrentDelegate != null && mTorrentDelegate.isActive()
+                && !mTorrentDelegate.isTorrentPlaybackUrl(url)) {
+            android.util.Log.d(TAG, "stopTorrentIfSwitchingTo: 停止上一次种子任务, newUrl=" + url);
+            mTorrentDelegate.stop();
+        }
     }
 
     /**
@@ -1609,6 +1632,8 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
 
     @Override
     public boolean setUp(String url, boolean cacheWithPlay, java.io.File cachePath, String title) {
+        stopTorrentIfSwitchingTo(url);
+        setCustomLoadingText(null);
         mVideoHeaders = null;
         clearM3U8AdRemovalState();
         rememberSourceUrl(url);
@@ -1648,6 +1673,8 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
     @Override
     public boolean setUp(String url, boolean cacheWithPlay, java.io.File cachePath, Map<String, String> mapHeadData,
             String title) {
+        stopTorrentIfSwitchingTo(url);
+        setCustomLoadingText(null);
         mVideoHeaders = mapHeadData != null ? new HashMap<>(mapHeadData) : null;
         clearM3U8AdRemovalState();
         rememberSourceUrl(url);
@@ -4423,6 +4450,10 @@ public class OrangevideoView extends GSYBaseVideoPlayer {
         mLoadingStateHelper.setCustomText(text);
         if (mIsShowingLoading) {
             updateLoadingSpeed();
+        }
+        // Compose（橘瓣）加载层的文案，否则界面上只能看到静态「正在加载…」
+        if (mComposeUi != null) {
+            mComposeUi.updateLoadingText(text);
         }
     }
 
