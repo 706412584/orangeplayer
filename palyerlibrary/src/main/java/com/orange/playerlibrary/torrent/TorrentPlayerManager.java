@@ -310,13 +310,9 @@ public class TorrentPlayerManager implements AlertListener {
                 handle.forceReannounce();
                 Log.d(TAG, "loadTorrent: forced reannounce to all trackers");
 
-                // 顺序下载/文件优先级已在 add-time 设置（download 的 flags/priorities 参数）
-                // 启动 HTTP 代理，但不立即通知 ready
-                // 等待目标文件的第一个 piece 下载完成后再通知
-                startHttpProxy(handle, filePath);
-                Log.d(TAG, "loadTorrent: HTTP proxy started, waiting for first piece of target file...");
-
-                // Wait for AddTorrentAlert to start proxy & notifyReady (fallback)
+                // 顺序下载/文件优先级/代理/进度都在 AddTorrentAlert 回调里统一处理，
+                // 这里不再重复 startHttpProxy（否则会把回调刚起的代理停掉换端口，
+                // 若 onReady 已经发出旧端口 URL 会直接 Connection refused）
 
             } catch (Throwable t) {
                 Log.e(TAG, "loadTorrent failed", t);
