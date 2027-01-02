@@ -23,6 +23,10 @@ public class LocalHttpProxy {
     /** 查询某 piece 是否已下载（由 TorrentPlayerManager 维护纯 Java 位图，不碰 native） */
     public interface PieceAvailability {
         boolean isPieceAvailable(int pieceIndex);
+
+        /** 播放器正阻塞等待这个 piece，请下载器优先下（默认忽略） */
+        default void onPieceNeeded(int pieceIndex) {
+        }
     }
 
     /**
@@ -195,6 +199,10 @@ public class LocalHttpProxy {
             output.write(header.getBytes());
 
             if (!"HEAD".equalsIgnoreCase(method)) {
+                if (gated) {
+                    // 本次 Range 可能还没下载（如 mp4 的 moov 在文件尾）：把区间开头几个 piece 报给下载器插队
+                    notifyNeededPieces(rangeStart, rangeEnd);
+                }
                 sendFile(output, file, rangeStart, contentLength, gated);
             }
 
@@ -259,6 +267,26 @@ public class LocalHttpProxy {
     }
 
     /**
+     * 本次读取区间开头还没下载的 piece 报给下载器插队（最多 4 个，约 1MB），
+     * 用于播放器 seek 到文件尾读 moov / 跳转后快速拿到数据。
+     */
+    private void notifyNeededPieces(long rangeStart, long rangeEnd) {
+        if (mAvailability == null || mPieceLength <= 0) {
+            return;
+        }
+        long from = mFileOffset + rangeStart;
+        long to = mFileOffset + rangeEnd;
+        int firstPiece = (int) (from / mPieceLength);
+        int lastPiece = (int) (to / mPieceLength);
+        int limit = Math.min(lastPiece, firstPiece + 3);
+        for (int p = firstPiece; p <= limit; p++) {
+            if (!mAvailability.isPieceAvailable(p)) {
+                mAvailability.onPieceNeeded(p);
+            }
+        }
+    }
+
+    /**
      * 阻塞直到该文件区间对应的 torrent piece 都已下载完成；已停止时返回 false。
      * 以前未下载区域是 sparse 文件里的 0，播放器会读到假数据（mp4 moov 找不到等）。
      */
@@ -269,14 +297,20 @@ public class LocalHttpProxy {
         int lastPiece = (int) (to / mPieceLength);
         while (mRunning.get()) {
             boolean allAvailable = true;
+            int missingPiece = -1;
             for (int p = firstPiece; p <= lastPiece; p++) {
                 if (!mAvailability.isPieceAvailable(p)) {
                     allAvailable = false;
+                    missingPiece = p;
                     break;
                 }
             }
             if (allAvailable) {
                 return true;
+            }
+            // 播放器卡在这个 piece 上：让下载器插队优先下它（连带后面几个，播放器马上要读）
+            for (int p = missingPiece; p <= missingPiece + 3; p++) {
+                mAvailability.onPieceNeeded(p);
             }
             try {
                 Thread.sleep(30);

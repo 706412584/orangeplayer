@@ -18,6 +18,8 @@ import org.libtorrent4j.alerts.PieceFinishedAlert;
 import org.libtorrent4j.alerts.TorrentFinishedAlert;
 
 import java.io.File;
+import java.util.HashSet;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 public class TorrentPlayerManager implements AlertListener {
 
@@ -55,6 +57,8 @@ public class TorrentPlayerManager implements AlertListener {
     /** torrent 总 piece 数与已完成 piece 位图（纯 Java 拷贝，供代理线程按需等待） */
     private volatile int mPieceCount;
     private volatile boolean[] mPieceAvailability;
+    /** 代理线程上报的「播放器正在阻塞等待」的 piece 队列，由 alert 线程消费 */
+    private final ConcurrentLinkedQueue<Integer> mUrgentPieces = new ConcurrentLinkedQueue<>();
 
     public interface TorrentCallback {
         void onReady(String proxyUrl, String fileName, long fileSize);
@@ -130,6 +134,12 @@ public class TorrentPlayerManager implements AlertListener {
             // 启用 UPnP 和 NAT-PMP - 自动端口映射
             sp.setBoolean(org.libtorrent4j.swig.settings_pack.bool_types.enable_upnp.swigValue(), true);
             sp.setBoolean(org.libtorrent4j.swig.settings_pack.bool_types.enable_natpmp.swigValue(), true);
+
+            // 每个 peer 的请求队列目标时长从默认 3s 降到 1s：
+            // setPieceDeadline（time-critical，播放器要读文件尾 moov 时插队用）要求 peer 的
+            // download_queue_time ≤ 2s 才肯发请求；默认 3s 时顺序下载把队列填满，插队请求永远轮不上。
+            sp.setInteger(org.libtorrent4j.swig.settings_pack.int_types.request_queue_time.swigValue(), 1);
+            Log.d(TAG, "init: request_queue_time=1s (for time-critical deadline pieces)");
             
             Log.d(TAG, "init: DHT bootstrap nodes configured: " + dhtBootstrapNodes);
             
@@ -488,6 +498,8 @@ public class TorrentPlayerManager implements AlertListener {
         mTargetInfoHash = null;
         mPendingReadyPiece = -1;
         mReadyNotified = false;
+        mLoggedFlags = false;
+        mUrgentPieces.clear();
         mCallback = null;
         mTargetFileIndex = -1;
         mTargetFileOffset = 0;
@@ -509,7 +521,17 @@ public class TorrentPlayerManager implements AlertListener {
             mHttpProxy.stop();
         }
         mHttpProxy = new LocalHttpProxy(handle, fileName, mTargetFileOffset,
-                mCachedPieceLength, this::isPieceAvailable);
+                mCachedPieceLength, new LocalHttpProxy.PieceAvailability() {
+                    @Override
+                    public boolean isPieceAvailable(int pieceIndex) {
+                        return TorrentPlayerManager.this.isPieceAvailable(pieceIndex);
+                    }
+
+                    @Override
+                    public void onPieceNeeded(int pieceIndex) {
+                        requestUrgentPiece(pieceIndex);
+                    }
+                });
         mHttpProxy.start();
         Log.d(TAG, "http proxy started: " + mHttpProxy.getPort());
     }
@@ -518,6 +540,52 @@ public class TorrentPlayerManager implements AlertListener {
     private boolean isPieceAvailable(int pieceIndex) {
         boolean[] bits = mPieceAvailability;
         return bits != null && pieceIndex >= 0 && pieceIndex < bits.length && bits[pieceIndex];
+    }
+
+    /** 代理线程：播放器正卡在这个还没下载的 piece 上（或本次 Range 开头会读到），请 alert 线程插队 */
+    private void requestUrgentPiece(int pieceIndex) {
+        if (pieceIndex < 0) {
+            return;
+        }
+        mUrgentPieces.offer(pieceIndex);
+    }
+
+    /**
+     * alert 线程消费代理上报的「播放器正在等」的 piece：setPieceDeadline(…, 0) 走
+     * libtorrent 的 time-critical 通道（取消非关键请求、从最快的 peer 优先请求这些 block）。
+     *
+     * <p>顺序下载只解决「从头按序播」；mp4 的 moov 放在文件尾时，播放器起播前必须先读尾部，
+     * 纯靠顺序游标得等整个文件下完。注意 session 里把 request_queue_time 调成了 1s（默认 3s）：
+     * time-critical 的请求只在 peer 的 download_queue_time ≤ 2s 时才发得出去，默认设置下
+     * 顺序下载会把每个 peer 的队列填到 ~3s，导致 time-critical 永远排不上（实测卡 70s）。
+     * 试过用 piece 优先级插队（TOP_PRIORITY）不可靠：顺序模式下优先级 7 的 piece 只在
+     * m_pieces 头部时才会被挑，而 m_pieces 按「稀有度×优先级」排序，peer 可用性一变就排到后面去了；
+     * 把其他 piece 全设 IGNORE 又会因为停滞请求没有替补（等请求超时才重发）把吞吐打崩。</p>
+     */
+    private void processUrgentPieces() {
+        if (mUrgentPieces.isEmpty() || mSession == null || mTargetInfoHash == null) {
+            return;
+        }
+        TorrentHandle handle = null;
+        HashSet<Integer> handled = new HashSet<>();
+        Integer piece;
+        while ((piece = mUrgentPieces.poll()) != null) {
+            if (!handled.add(piece) || isPieceAvailable(piece)) {
+                continue;
+            }
+            if (handle == null) {
+                handle = mSession.find(mTargetInfoHash);
+                if (handle == null || !handle.isValid()) {
+                    return; // 下次状态更新代理还会再报
+                }
+            }
+            try {
+                handle.setPieceDeadline(piece, 0);
+                Log.d(TAG, "urgent piece -> time-critical deadline: " + piece);
+            } catch (Throwable t) {
+                Log.w(TAG, "setPieceDeadline failed for piece " + piece, t);
+            }
+        }
     }
 
     /**
@@ -547,14 +615,19 @@ public class TorrentPlayerManager implements AlertListener {
         return offset;
     }
 
-    /** 只下载目标文件：其余文件 IGNORE，目标 TOP_PRIORITY */
+    /**
+     * 只下载目标文件：其余文件 IGNORE，目标文件给 SIX。
+     * 不能用 TOP_PRIORITY(7)：libtorrent 顺序模式下优先级 7 的 piece 走的是
+     * prio_sequential_pieces 分支，会在 m_pieces 里被 random_shuffle 后乱序下载，
+     * 顺序下载就失效了（实测首 piece 到 73% 才下完）。6 会走正常的顺序游标。
+     */
     private org.libtorrent4j.Priority[] buildPriorities(TorrentInfo torrentInfo, int fileIndex) {
         int numFiles = torrentInfo.numFiles();
         org.libtorrent4j.Priority[] priorities =
                 new org.libtorrent4j.Priority[numFiles];
         for (int i = 0; i < numFiles; i++) {
             priorities[i] = i == fileIndex
-                    ? org.libtorrent4j.Priority.TOP_PRIORITY
+                    ? org.libtorrent4j.Priority.SIX
                     : org.libtorrent4j.Priority.IGNORE;
         }
         return priorities;
@@ -886,6 +959,7 @@ public class TorrentPlayerManager implements AlertListener {
                     continue;
                 }
                 syncPieceAvailability(status);
+                processUrgentPieces();
                 if (!mLoggedFlags) {
                     mLoggedFlags = true;
                     Log.d(TAG, "status flags=0x" + Integer.toHexString(status.flags().to_int())
