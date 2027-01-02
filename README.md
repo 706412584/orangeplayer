@@ -31,11 +31,11 @@
   <a href="#license">License</a>
 </p>
 
-> **先确认版本与分支：** Maven Central 当前正式版是 **2.0**，已包含 **橘瓣 Compose UI 2.0**：`OrangevideoView` 默认装配唯一控制层，核心最低 **API 23**，旧点播控件已移除。需要旧点播控件、TV 旧控制层或 API 14–22，请使用 [`release/1.x-legacy`](https://github.com/706412584/orangeplayer/tree/release/1.x-legacy)（基于 1.5.7）。
+> **先确认版本与分支：** Maven Central 当前正式版是 **2.1**，已包含 **橘瓣 Compose UI 2.0**：`OrangevideoView` 默认装配唯一控制层，核心最低 **API 23**，旧点播控件已移除。需要旧点播控件、TV 旧控制层或 API 14–22，请使用 [`release/1.x-legacy`](https://github.com/706412584/orangeplayer/tree/release/1.x-legacy)（基于 1.5.7）。
 
 OrangePlayer 是基于 [GSYVideoPlayer](https://github.com/CarGuo/GSYVideoPlayer) 的 Android 视频播放器 SDK，提供系统、ExoPlayer、IJK、阿里云和 MPV 多套内核，以及网页嗅探、M3U8 去广告、弹幕、字幕与 AI 字幕、种子边下边播、投屏、画中画、视频下载与扩展包管理。当前版本把手机端点播从多套 XML 控件统一为**单实例橘瓣 Compose 控制层**，同时保留 Java + XML 的宿主接入方式。
 
-[GitHub](https://github.com/706412584/orangeplayer) · [Gitee 镜像](https://gitee.com/wu-yongchengsvip/orangeplayer) · [v2.0 发布页](https://github.com/706412584/orangeplayer/releases/tag/v2.0) · [UI 2.0 迁移指南](docs/COMPOSE_UI_V2_MIGRATION.md)
+[GitHub](https://github.com/706412584/orangeplayer) · [Gitee 镜像](https://gitee.com/wu-yongchengsvip/orangeplayer) · [v2.1 发布页](https://github.com/706412584/orangeplayer/releases/tag/v2.1) · [UI 2.0 迁移指南](docs/COMPOSE_UI_V2_MIGRATION.md)
 
 ---
 
@@ -77,7 +77,7 @@ gradlew.bat :app:assembleDebug
 
 ### 在已有工程中接入
 
-**使用 Maven Central 正式版 2.0**（已包含橘瓣 UI 2.0，核心 `minSdk 23`）：
+**使用 Maven Central 正式版 2.1**（已包含橘瓣 UI 2.0，核心 `minSdk 23`）：
 
 ```groovy
 // settings.gradle：确认仓库包含 mavenCentral()
@@ -90,15 +90,15 @@ dependencyResolutionManagement {
 
 // app/build.gradle
 dependencies {
-    implementation 'io.github.706412584:orangeplayer:2.0'
+    implementation 'io.github.706412584:orangeplayer:2.1'
 
     // 可选播放内核，不在核心 POM 中，按需选择：
-    implementation 'io.github.706412584:gsyVideoPlayer-exo_player2:2.0'
-    // implementation 'io.github.706412584:gsyVideoPlayer-ex_so:2.0' // 或按 ABI 引入 armv64 / armv7a / x86 / x86_64
+    implementation 'io.github.706412584:gsyVideoPlayer-exo_player2:2.1'
+    // implementation 'io.github.706412584:gsyVideoPlayer-ex_so:2.1' // 或按 ABI 引入 armv64 / armv7a / x86 / x86_64
 }
 ```
 
-核心 2.0 的 POM 已带上 `gsyVideoPlayer-base`、`gsyVideoPlayer-proxy_cache`、`gsyVideoPlayer-java`、`orange-downloader`、`orange-ffmpeg` 以及 Compose Foundation 等 UI 2.0 运行依赖。`gsyVideoPlayer-ex_so` 与按 ABI 拆分的 `gsyVideoPlayer-armv64 / armv7a / x86 / x86_64` **二选一**，不要同时引入。需要 API 14–22 或旧点播控件请使用 1.5.7 / `release/1.x-legacy`。
+核心 2.1 的 POM 已带上 `gsyVideoPlayer-base`、`gsyVideoPlayer-proxy_cache`、`gsyVideoPlayer-java`、`orange-downloader`、`orange-ffmpeg` 以及 Compose Foundation 等 UI 2.0 运行依赖。`gsyVideoPlayer-ex_so` 与按 ABI 拆分的 `gsyVideoPlayer-armv64 / armv7a / x86 / x86_64` **二选一**，不要同时引入。需要 API 14–22 或旧点播控件请使用 1.5.7 / `release/1.x-legacy`。
 
 **接入当前 `main` 源码的 UI 2.0** 时，直接依赖仓库里的核心模块（目录拼写就是 `palyerlibrary`）：
 
@@ -112,7 +112,7 @@ Compose 源码、依赖和单测已经并入 `:palyerlibrary`，不再有独立�
 
 ### 播放第一条视频
 
-> 下面示例按 **SDK 2.0 / 橘瓣 UI 2.0** 接入，使用自动装配的 `CitrusPlayer`。Maven Central 2.0 正式版已包含 `getComposeUi()` 与 2.0 控制层；1.5.7 及更早版本没有这些 API，不要直接套用这段代码到旧版本。
+> 下面示例按 **SDK 2.1 / 橘瓣 UI 2.0** 接入，使用自动装配的 `CitrusPlayer`。Maven Central 2.1 正式版已包含 `getComposeUi()` 与 2.0 控制层；1.5.7 及更早版本没有这些 API，不要直接套用这段代码到旧版本。
 
 `res/layout/activity_player.xml`：
 
@@ -303,7 +303,14 @@ OrangevideoView（XML / Java）
 
 ## 五、近期版本
 
-### v2.0（2027-01-02，Maven Central 当前正式版）
+### v2.1（2027-01-02，Maven Central 当前正式版）
+
+- 修复磁力/种子播放无法起播与 libtorrent4j 2.x 崩溃；种子边下边播恢复真流式：顺序下载不再乱序，mp4 的 moov 在文件尾时经 time-critical 通道插队，无需等整个文件下完（实测 Cosmos Laundromat 下载 1% 即起播、全程无缓冲）。
+- 本地代理只绑定 IPv4 127.0.0.1、文件名 URL 编解码、按 piece 位图等待未下载区间；Compose 加载层实时显示磁力解析/下载进度与网速；切换播放源自动停止旧种子任务。
+
+完整内容见 [CHANGELOG](docs/CHANGELOG.md) 与 [v2.1 Release](https://github.com/706412584/orangeplayer/releases/tag/v2.1)。
+
+### v2.0（2027-01-02）
 
 - 橘瓣 Compose UI 2.0 并入核心 `:palyerlibrary`：`OrangevideoView` 默认装配唯一的 `CitrusPlayer`，标准屏、竖屏全屏和横屏全屏共享同一实例与播放会话；核心 `minSdk 23`，旧点播控件已移除，API 14–22 与旧 UI 保留在 `release/1.x-legacy`。
 - 弹幕、语音/OCR/AI 设置、语言包、扫描区域编辑、嗅探、投屏、历史与诊断等二级界面迁移为 Compose，复用原播放业务。
@@ -349,8 +356,8 @@ try {
 
 ### 常见问题
 
-- **引入 1.5.5 解析依赖失败？** v1.5.5 只发布了主模块，缺少同版本传递依赖；请使用 **1.5.6 或更高版本（当前 2.0）**，并确认 `settings.gradle` 包含 `mavenCentral()`。
-- **为什么依赖 1.5.7 看不到橘瓣 UI 2.0 或新版下载管理？** 橘瓣 UI 2.0 从 **2.0** 起随 AAR 发布，1.5.7 只保留旧点播界面；请升级到 `orangeplayer:2.0` 并按[迁移指南](docs/COMPOSE_UI_V2_MIGRATION.md)补齐宿主生命周期回调。
+- **引入 1.5.5 解析依赖失败？** v1.5.5 只发布了主模块，缺少同版本传递依赖；请使用 **1.5.6 或更高版本（当前 2.1）**，并确认 `settings.gradle` 包含 `mavenCentral()`。
+- **为什么依赖 1.5.7 看不到橘瓣 UI 2.0 或新版下载管理？** 橘瓣 UI 2.0 从 **2.0** 起随 AAR 发布，1.5.7 只保留旧点播界面；请升级到 `orangeplayer:2.1` 并按[迁移指南](docs/COMPOSE_UI_V2_MIGRATION.md)补齐宿主生命周期回调。
 - **IJK 的 so 报重复冲突？** `gsyVideoPlayer-ex_so`（全架构、支持加密视频）与 `gsyVideoPlayer-armv64 / armv7a / x86 / x86_64` 只能选一种。
 - **还能用 API 14–22 或 TV 旧界面吗？** 当前 `main` 只包含手机端橘瓣 UI，核心为 `minSdk 23`。旧版 SDK 与 TV 示例请查看 [`release/1.x-legacy`](https://github.com/706412584/orangeplayer/tree/release/1.x-legacy)。
 - **哪些页面仍保留系统或旧 View？** 系统权限窗、系统文件选择器不替换；Demo 测试台主体仍为宿主 Material View。弹幕、语音/OCR/AI 设置与任务提示、嗅探、切核补装、投屏、历史及更多测试已走 Compose。无 Compose 实例或宿主显式创建旧 Dialog 时仍有原生回退。详见[迁移指南](docs/COMPOSE_UI_V2_MIGRATION.md)。

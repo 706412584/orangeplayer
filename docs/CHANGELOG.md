@@ -1,4 +1,25 @@
 # OrangePlayer 更新日志
+## [2.1] - 2027-01-02
+
+### 🐛 修复
+
+- **磁力/种子播放无法起播与崩溃**：`types()` 改为显式订阅 AddTorrent / PieceFinished / ReadPiece / StateUpdate / TorrentFinished（libtorrent4j 2.x 下空数组等于订阅 0 种 alert，回调永不触发）；不再持有 `alert.handle()` 非拥有指针（alert 释放后悬空致真机 SIGSEGV/SIGABRT），跨 alert 改用 `cacheTorrentInfo()` 拷出的纯 Java 数据；onReady 改为等目标文件首个 piece 的 ReadPieceAlert 落盘确认后再触发，修复提前起播 / piece_finished 早于写盘导致的 IJK -10000。
+- **种子边下边播（顺序下载失效）**：目标文件优先级 `TOP_PRIORITY(7)` 在 libtorrent 顺序模式下会被随机打乱（实测首 piece 到 73% 才下完，界面一直停在下载中），改为 `SIX(6)` 走正常顺序游标；播放器阻塞等待 / Range 开头未下载的 piece 经 `setPieceDeadline(piece, 0)` 走 time-critical 通道插队，mp4 的 moov 在文件尾时无需等整个文件下完；session 的 `request_queue_time` 从 3s 降到 1s，避免顺序下载把 peer 队列占满、插队请求永远排不上。
+- **本地 HTTP 代理**：只绑定 IPv4 127.0.0.1（安全 + 修复 IPv6 ::1 连接被拒）；文件名 URL 编解码（空格/中文/括号）；按 piece 位图对未下载区间阻塞等待，不再把 sparse 文件的 0 当数据读给播放器。
+- **进度与生命周期**：Compose 加载层实时显示磁力解析 x/120s、下载中 x% · 网速、读取种子文件进度，失败切 ERROR 态而不是永久转圈；loadMagnet/loadTorrent 先 stop() 重置状态并移除旧 torrent，切换普通源时自动停掉旧种子任务；fetchMagnet 单次 60s 超时自动重试一次；下载完成后 pause 停种；缓存只保留当前种子根目录；修复 loadTorrent 重复创建代理导致旧端口 URL Connection refused。
+
+### 🏗️ 构建与发布
+
+- Maven Central 发布 `io.github.706412584:orangeplayer:2.1` 及全部同版本模块。
+- 原生组件包与多架构 APK 作为 `v2.1` Release 资产发布，`NativeLibManager.RELEASE_TAG` 同步为 `v2.1`，支持 Gitee / GitHub 镜像回退与断点续传。
+
+### ✅ 验证与边界
+
+- `:palyerlibrary` 全量单测通过；`:app:assembleDebug` 构建通过。
+- 黑鲨 SKW-A0（Android 10、arm64）真机验证：Sintel / Big Buck Bunny / Cosmos Laundromat 磁力与本地 `.torrent` 起播；Cosmos（moov 在文件尾）下载 1%（2.5MB/210MB）即起播、全程无缓冲；Tears of Steel webm 0-1% 起播；自建单文件 MKV + webseed 种子播放通过。
+
+---
+
 ## [2.0] - 2027-01-02
 
 ### ⚠️ 不兼容变更与兼容边界
